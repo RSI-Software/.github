@@ -79,6 +79,12 @@ class CiPolicy(unittest.TestCase):
         self.assertNotIn("::error", out)
         self.assertEqual(set(re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), RULES, out)
 
+    def test_title_caller_on_push_warns(self):
+        for types in (["opened", "synchronize"], None):
+            on = {"pull_request": {"types": types} if types else None}
+            code, out = policy({**ALIGNED, "pr-title.yml": caller("PR title", "pr-title.yml", on)})
+            self.assertEqual((code, re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), (0, ["title-push"]), out)
+
     def test_lane_without_its_route_fails(self):
         route = "fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')"
         job = lambda runs_on, **extra: {"runs-on": runs_on, "timeout-minutes": 5, "steps": [{"run": "true"}], **extra}

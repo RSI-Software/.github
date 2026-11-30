@@ -72,6 +72,7 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 | `shallow` | 7 | `fetch-depth: 0` or `--unshallow` |
 | `rerun` | 8 | the rerun caller misses a workflow |
 | `pr-title` | 9 | no shared PR title caller |
+| `title-push` | 9 | PR title runs on `synchronize` |
 | `commitlint` | 9 | a step, config, or dependency |
 | `actionlint` | 10 | no shared actionlint caller |
 | `stack-lint` | 11 | lint config, no stack-lint step |
