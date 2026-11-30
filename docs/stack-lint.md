@@ -2,7 +2,7 @@
 
 **`actions/stack-lint` checks root lint rules** against [`stack.oxlintrc.json`](../actions/stack-lint/stack.oxlintrc.json) beside it.
 That file is **the one home** for RSI's stack rules; `@main` callers read it at run time.
-`RSI-Software/rsi`'s own copy is a caller's copy, checked the same way.
+A repository's **own copy is a caller's copy**: this action checks it.
 
 Run it inside the existing checks job, **after checkout and `bun install`**:
 
