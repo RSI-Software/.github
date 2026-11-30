@@ -8,7 +8,6 @@
 # the node-local buildkitd-main cache. Max mode wrote ~20 GB/day of builder-stage layers to zot
 # (RSI-310); a local cache miss now rebuilds those stages. Any ARC job can push it, as any branch could
 # `sudo buildah` on the old path; what runs is the digest this job built and k3s-hq pins.
-# ci-policy: allow lane release needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows; tag shares its lane
 name: k3s deploy
 
 on:

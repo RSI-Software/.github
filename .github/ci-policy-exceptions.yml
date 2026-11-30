@@ -1,0 +1,92 @@
+# The only ci-policy exceptions: see docs/actionlint.md#exceptions.
+# Each waives one rule for one RSI-Software repository; a human code owner reviews every change.
+
+- repo: .github
+  rule: runner-var
+  reason: a public repository; its fork PRs never start an rsi-k3s pod
+  issue: RSI-889
+
+- repo: .github
+  rule: lane
+  reason: k3s-deploy needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
+  issue: RSI-889
+
+- repo: .github
+  rule: host
+  reason: rerun-lost-runner must start when every rsi-k3s runner is lost
+  issue: RSI-1364
+
+- repo: zmux
+  rule: hosted
+  reason: release publish needs gh, which the RSI runner image lacks
+  issue: RSI-1382
+
+- repo: bops
+  rule: host
+  reason: verify-hosted smokes linux-arm64 on GitHub-hosted ubuntu-24.04-arm
+  issue: RSI-1408
+
+- repo: bops
+  rule: one-job
+  reason: temporary, until its issue fixes it
+  issue: RSI-1408
+
+- repo: bops
+  rule: shallow
+  reason: temporary, until its issue fixes it
+  issue: RSI-1408
+
+- repo: vone-legacy
+  rule: host
+  reason: deploy-staging requests run on the vone-staging host
+  issue: RSI-1409
+
+- repo: vone-legacy
+  rule: shallow
+  reason: temporary, until its issue fixes it
+  issue: RSI-1409
+
+- repo: vone
+  rule: shallow
+  reason: temporary, until its issue fixes it
+  issue: RSI-1410
+
+- repo: bops
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407
+
+- repo: donjor-net
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407
+
+- repo: donjor-skills
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407
+
+- repo: promptletariat
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407
+
+- repo: quarry
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407
+
+- repo: t3code-hyprws
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407
+
+- repo: vone
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407
+
+- repo: vone-perf-lab
+  rule: stack-lint
+  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  issue: RSI-1407

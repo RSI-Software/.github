@@ -61,16 +61,24 @@ jobs:
         env:
           RSI_CI_RUNNER: ${{ vars.RSI_CI_RUNNER }}
           GITHUB_TOKEN: ${{ github.token }}
+          # Callers call this @main, so they read the list there; .github itself reads its checkout.
+          CI_POLICY_EXCEPTIONS: https://raw.githubusercontent.com/RSI-Software/.github/main/.github/ci-policy-exceptions.yml
         run: |
           cat > "$RUNNER_TEMP/ci-policy.js" <<'JS'
           const fs = require("node:fs");
           const FAIL = new Set(["no-edited", "route", "runner-var", "timeout"]); // rule ids that fail instead of warn
           const K3S_MIN = "fdbf1c9e73dd98c410c7c66bbf9a41f1d6727cd9"; // minimum k3s-deploy pin: rsi#1198
           const SELF = process.env.GITHUB_REPOSITORY === "RSI-Software/.github";
+          // The org exception list waives a rule for one repo; a waived finding is a notice and never fails.
+          const LIST = ".github/ci-policy-exceptions.yml";
+          const waived = new Map(await (SELF ? Bun.file(LIST).text() : fetch(process.env.CI_POLICY_EXCEPTIONS).then((r) => r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+            .then((text) => Bun.YAML.parse(text).filter((e) => `RSI-Software/${e.repo}` === process.env.GITHUB_REPOSITORY).map((e) => [e.rule, { ...e, hits: 0 }]))
+            .catch((error) => { console.log(`::warning title=ci-policy exceptions::org exception list unreadable (${error.message}); nothing waived`); return []; }));
           let findings = 0, failed = false;
           function report(rule, wf, line, message) {
-            const level = FAIL.has(rule) ? "error" : "warning";
-            findings++;
+            const waiver = waived.get(rule);
+            const level = waiver ? "notice" : FAIL.has(rule) ? "error" : "warning";
+            if (waiver) { waiver.hits++; message += ` (waived: ${waiver.issue})`; } else findings++;
             failed ||= level === "error";
             const at = wf ? ` file=${wf.file},line=${line},` : " ";
             console.log(`::${level}${at}title=ci-policy ${rule}::${message}`);
@@ -126,8 +134,6 @@ jobs:
           });
           const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           const lineOf = (wf, key) => wf.lines.findIndex((l) => new RegExp(`^\\s+["']?${escape(key)}["']?:\\s*(#.*)?$`).test(l)) + 1 || 1;
-          // A comment, never this script's quoted hint: "# ci-policy: allow <rule> <reason>".
-          const allowed = (wf, rule) => new RegExp(`(^|\\s)#\\s*ci-policy:\\s*allow\\s+${rule}\\s+\\S`).test(wf.text);
           const shared = (uses, name) => new RegExp(`^(RSI-Software/\\.github/|\\./)\\.github/workflows/${escape(name)}(@|$)`).test(uses ?? "");
           const calls = (name) => workflows.some((wf) => Object.values(wf.jobs).some((job) => shared(job.uses, name))
             || (SELF && wf.file === `${dir}/${name}` && (wf.on.pull_request !== undefined || wf.on.push !== undefined)));
@@ -157,11 +163,14 @@ jobs:
           const steps = (job) => job.steps ?? [];
           const install = /\b(bun|npm|pnpm|yarn)\s+(install|ci|i)\b/;
 
-          // 1. Repo variable, or a written exception in any workflow
-          if (process.env.RSI_CI_RUNNER !== "ci" && !workflows.some((wf) => allowed(wf, "runner-var")))
-            report("runner-var", null, 0, `repository variable RSI_CI_RUNNER is "${process.env.RSI_CI_RUNNER ?? ""}", not "ci": jobs skip rsi-k3s; or add "# ci-policy: allow runner-var <reason>"`);
+          // 1. Repo variable
+          if (process.env.RSI_CI_RUNNER !== "ci")
+            report("runner-var", null, 0, `repository variable RSI_CI_RUNNER is "${process.env.RSI_CI_RUNNER ?? ""}", not "ci": jobs skip rsi-k3s`);
 
           for (const wf of workflows) {
+            // Exceptions live only in the org list; a repo's own comment waives nothing.
+            for (const [i, l] of wf.lines.entries()) if (/(^|\s)#\s*ci-policy:\s*allow\b/.test(l))
+              report("allow-comment", wf, i + 1, `a repo-local ci-policy comment waives nothing; exceptions live in RSI-Software/.github/${LIST}`);
             const pull = wf.on.pull_request !== undefined || wf.on.pull_request_target !== undefined;
             const branches = wf.on.push?.branches;
             const mainPush = wf.on.push !== undefined && (!branches || [].concat(branches).some((b) => ["main", "*", "**"].includes(b)));
@@ -176,10 +185,10 @@ jobs:
               if (job.uses) continue;
               const text = JSON.stringify(job["runs-on"] ?? "");
               const runner = labels(job);
-              // 3. Lane from RSI_CI_RUNNER; a literal lane, hosted and host runners need a written exception
-              if (runner && hosted(job)) { if (!allowed(wf, "hosted")) report("hosted", wf, line, `${id}: runs-on ${runner} bills hosted minutes; add "# ci-policy: allow hosted <reason>"`); }
-              else if (runner?.every((l) => /^ci(-docker|-docker-heavy|-heavy|-e2e|-urgent)?$/.test(l))) { if (!allowed(wf, "lane")) report("lane", wf, line, `${id}: runs-on ${runner} hard-codes a lane; derive it from vars.RSI_CI_RUNNER, or add "# ci-policy: allow lane <reason>"`); }
-              else if (runner && !allowed(wf, "host")) report("host", wf, line, `${id}: runs-on ${runner} is outside rsi-k3s; add "# ci-policy: allow host <reason>"`);
+              // 3. Lane from RSI_CI_RUNNER; a literal lane, hosted and host runners need an org exception
+              if (runner && hosted(job)) report("hosted", wf, line, `${id}: runs-on ${runner} bills hosted minutes`);
+              else if (runner?.every((l) => /^ci(-docker|-docker-heavy|-heavy|-e2e|-urgent)?$/.test(l))) report("lane", wf, line, `${id}: runs-on ${runner} hard-codes a lane; derive it from vars.RSI_CI_RUNNER`);
+              else if (runner) report("host", wf, line, `${id}: runs-on ${runner} is outside rsi-k3s`);
               if (derived(job).some(unrouted)) report("route", wf, line, `${id}: runs-on skips its lane's overflow route; use the route-first shape: https://github.com/RSI-Software/.github/blob/main/docs/ci.md#runs-on`);
               // 4. timeout-minutes
               if (job["timeout-minutes"] === undefined) report("timeout", wf, line, `${id}: no timeout-minutes; a hang holds a slot 6 h, 3 times`);
@@ -235,7 +244,8 @@ jobs:
             if (!["ahead", "identical"].includes(status))
               report("k3s-pin", wf, lineOf(wf, id), `${id}: k3s-deploy@${ref.slice(0, 7)} is ${status ?? "unverified"} against minimum ${K3S_MIN.slice(0, 7)}`);
           }
-          console.log(`ci-policy: ${findings} finding(s) in ${workflows.length} workflow(s)`);
+          for (const [rule, e] of waived) console.log(`::notice title=ci-policy waived ${rule}::${e.hits} finding(s) waived; ${e.reason} (${e.issue})`);
+          console.log(`ci-policy: ${findings} finding(s) in ${workflows.length} workflow(s), ${waived.size} rule(s) waived`);
           process.exitCode = failed ? 2 : 0;
           JS
           # 2: a FAIL rule fired. Any other exit is a crash, which never fails the caller.

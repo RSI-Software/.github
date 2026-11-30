@@ -1,0 +1,3 @@
+# Each change to the org ci-policy exception list asks a human for review.
+/.github/ci-policy-exceptions.yml @donjor
+/.github/CODEOWNERS @donjor

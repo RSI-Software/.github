@@ -62,12 +62,12 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 
 | Rule | Item | Flags when |
 | --- | --- | --- |
-| `runner-var` | 1 | `RSI_CI_RUNNER` is not `ci`, no exception |
+| `runner-var` | 1 | `RSI_CI_RUNNER` is not `ci` |
 | `one-job` | 2 | two jobs install on one lane |
-| `lane` | 3 | a hard-coded lane, no exception |
+| `lane` | 3 | a hard-coded lane |
 | `route` | 3 | a lane skips its overflow route |
-| `hosted` | 3 | GitHub-hosted, no exception |
-| `host` | 3 | outside rsi-k3s, no exception |
+| `hosted` | 3 | GitHub-hosted |
+| `host` | 3 | outside rsi-k3s |
 | `timeout` | 4 | a job lacks `timeout-minutes` |
 | `no-edited` | 5 | `edited` without a title read |
 | `main-cancel` | 5 | a `main` push cancels |
@@ -79,6 +79,7 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 | `actionlint` | 9 | no shared actionlint caller |
 | `stack-lint` | 10 | lint config, no stack-lint step |
 | `k3s-pin` | | k3s-deploy below the minimum SHA |
+| `allow-comment` | | a `# ci-policy: allow` comment |
 
 A rule **warns** until **every caller passes it**, then **joins `FAIL`**.
 
@@ -89,10 +90,22 @@ A rule **warns** until **every caller passes it**, then **joins `FAIL`**.
 - The **script** holds **`FAIL`** and the k3s pin floor
 - A **red weekly run** alerts like a red `main` deploy
 
-A **written exception** is a comment anywhere in the workflow file:
+## Exceptions
+
+[`ci-policy-exceptions.yml`](../.github/ci-policy-exceptions.yml) is the **only** exception list.
+Each entry **waives one rule** for **one repository**:
 
 ```yaml
-# ci-policy: allow host reruns must start when every rsi-k3s runner is lost
+- repo: example
+  rule: host
+  reason: deploys run on the staging host
+  issue: RSI-123
 ```
 
-Only `hosted`, `host`, `lane`, and `runner-var` take one; `runner-var` reads every workflow file.
+- Needs **`repo`, `rule`, `reason`, `issue`**
+- [CODEOWNERS](../.github/CODEOWNERS) asks a **human to review** each change
+- A waived finding prints as a **notice**, never fails
+- Each run prints **one notice per waived rule**
+- A repo's own comment **waives nothing**: `allow-comment`
+- Callers read the list on **`main`**; this repository reads its checkout
+- An **unreadable list** warns and waives nothing
