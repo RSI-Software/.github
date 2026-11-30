@@ -205,7 +205,7 @@ jobs:
             const pull_request = wf.on.pull_request;
             if (pull_request !== undefined && (Object.values(wf.jobs).some((job) => shared(job.uses, "pr-title.yml")) || (SELF && wf.file === `${dir}/pr-title.yml`))
               && [].concat(pull_request?.types ?? ["opened", "synchronize", "reopened"]).includes("synchronize"))
-              report("title-push", wf, lineOf(wf, "pull_request"), "PR title runs on synchronize; a push keeps the title, so drop it");
+              report("title-push", wf, lineOf(wf, "pull_request"), "PR title runs on synchronize; a push keeps the title, so list pull_request types without it");
             // 9. Title lint, never commitlint: a step that runs it, by action or command
             for (const [id, job] of Object.entries(wf.jobs)) if (steps(job).some((s) => /commitlint/i.test(s.uses ?? "") || /(^|[\s/])commitlint(\.sh)?(\s|$)/m.test(s.run ?? "")))
               report("commitlint", wf, lineOf(wf, id), `${id}: runs commitlint; the shared PR title check replaces it`);

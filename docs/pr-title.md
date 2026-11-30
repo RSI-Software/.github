@@ -20,7 +20,7 @@ A set `scopes` input makes a scope required.
 
 - Runs on the **`ci` [lane](ci.md#runs-on)**
 - **Skips drafts**, with no runner
-- **Pushes never run it**: no `synchronize`
+- **Pushes never run it**: the caller below has no `synchronize`
 - **Edits run** only when the **title changed**
 - Runs on **every stack layer**; it is cheap
 
