@@ -142,7 +142,6 @@ Skip work a change cannot affect, but keep one check that succeeds.
 | PR title or body edit | no `edited` in CI types | none |
 | Docs only, one job | step `if:` on scope | one, no toolchain |
 | Docs only, several jobs | gate job, job `if:` on scope | gate only |
-| Docs only, `main` push | `push.paths-ignore` | none |
 
 - A **false or filtered job `if:`** starts **no pod**
 - A **false step `if:`** still **starts the pod**
@@ -265,17 +264,8 @@ A job on another lane skips without a pod:
 - **Shipped prompts** are **code** too
 - A **missing base or git error** runs all
 - A **moved base over-includes**; it fails open
+- A **`main` push** scopes from its previous head
 - **PR bots**, such as doccare, still run
-
-### `main` push
-
-```yaml
-  push:
-    branches: [main]
-    paths-ignore: [docs/**, '*.md']
-```
-
-Keep it in step with the scope's `docs` input.
 
 ### `runs-on`
 
