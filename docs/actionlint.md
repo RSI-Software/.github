@@ -84,6 +84,7 @@ A rule **warns** until **every caller passes it**, then **joins `FAIL`**.
 
 - **Fails** only on a rule in `FAIL`
 - `k3s-pin` **never fails**: it reads the GitHub API
+- `actionlint` **never fails**: a caller can't lack itself
 - **A crash** never fails a caller
 - The **script** holds **`FAIL`** and the k3s pin floor
 
