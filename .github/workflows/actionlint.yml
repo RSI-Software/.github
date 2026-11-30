@@ -88,6 +88,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           RSI_CI_RUNNER: ${{ vars.RSI_CI_RUNNER }}
+          REPOSITORY_VISIBILITY: ${{ github.repository_visibility }}
           GITHUB_TOKEN: ${{ github.token }}
           # Callers call this @main, so they read the list there; .github itself reads its checkout.
           CI_POLICY_EXCEPTIONS: https://raw.githubusercontent.com/RSI-Software/.github/main/.github/ci-policy-exceptions.yml
@@ -169,7 +170,12 @@ jobs:
           const shared = (uses, name) => new RegExp(`^(RSI-Software/\\.github/|\\./)\\.github/workflows/${escape(name)}(@|$)`).test(uses ?? "");
           const calls = (name) => workflows.some((wf) => Object.values(wf.jobs).some((job) => shared(job.uses, name))
             || (SELF && wf.file === `${dir}/${name}` && (wf.on.pull_request !== undefined || wf.on.push !== undefined)));
-          const readsTitle = (wf) => /pull_request\.title|changes\.title/.test(wf.text) || Object.values(wf.jobs).some((job) => shared(job.uses, "pr-title.yml"));
+          // A title or body read, in the parsed values (no YAML comments): an expression in braces, which GitHub fills even in a
+          // shell comment, else an expression or one PR fetched for its body outside a shell comment.
+          const strings = (v) => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
+          const readsTitleOrBody = (wf) => strings(wf.doc).some((s) => /\$\{\{(?:[^}]|\}(?!\}))*(pull_request|changes)\.(title|body)\b/.test(s)
+            || s.split("\n").some((l) => /(pull_request|changes)\.(title|body)\b|\/pulls\/[^\s/]+\s.*\.body\b/.test(l.replace(/(^|[\s;&|()])#.*$/, ""))))
+            || Object.values(wf.jobs).some((job) => shared(job.uses, "pr-title.yml"));
           // runs-on labels, through one matrix key; a vars.RSI_CI_* lane resolves to rsi-k3s.
           function labels(job) {
             const text = JSON.stringify(job["runs-on"] ?? "");
@@ -195,8 +201,10 @@ jobs:
           const steps = (job) => job.steps ?? [];
           const install = /\b(bun|npm|pnpm|yarn)\s+(install|ci|i)\b/;
 
-          // 1. Repo variable
-          if (process.env.RSI_CI_RUNNER !== "ci")
+          // 1. Repo variable; a public repository's fork PRs never start an rsi-k3s pod, so it needs none
+          if (process.env.REPOSITORY_VISIBILITY === "public")
+            console.log("::notice title=ci-policy runner-var::a public repository; RSI_CI_RUNNER unchecked");
+          else if (process.env.RSI_CI_RUNNER !== "ci")
             report("runner-var", null, 0, `repository variable RSI_CI_RUNNER is "${process.env.RSI_CI_RUNNER ?? ""}", not "ci": jobs skip rsi-k3s`);
 
           for (const wf of workflows) {
@@ -225,10 +233,10 @@ jobs:
               if (derived(job).some(unrouted)) report("route", wf, line, `${id}: runs-on skips its lane's overflow route; use the route-first shape: https://github.com/RSI-Software/.github/blob/main/docs/ci.md#runs-on`, id);
               // 4. timeout-minutes
               if (job["timeout-minutes"] === undefined) report("timeout", wf, line, `${id}: no timeout-minutes; a hang holds a slot 6 h, 3 times`, id);
-              // 5. Draft and lower stack layers start no pod. Title lint runs every layer, and so does a paths-filtered
+              // 5. Draft and lower stack layers start no pod. Title and body checks run every layer, and so does a paths-filtered
               // workflow: GitHub filters the top layer against the layer below, so only lower layers see their change (RSI-870).
               if (pull && runs(wf, id, DRAFT)) report("skip-draft-stack", wf, line, `${id}: starts a runner on draft PRs`, id);
-              if (pull && !readsTitle(wf) && !pathFiltered && runs(wf, id, LOWER)) report("skip-draft-stack", wf, line, `${id}: starts a runner on lower stack layers`, id);
+              if (pull && !readsTitleOrBody(wf) && !pathFiltered && runs(wf, id, LOWER)) report("skip-draft-stack", wf, line, `${id}: starts a runner on lower stack layers`, id);
               // An input that is one expression resolves against workflow and job env.
               const env = { ...wf.doc.env, ...job.env };
               const input = (v) => { try { return /^\$\{\{[\s\S]*\}\}$/.test(v) ? evaluate(v, { env }) ?? v : v; } catch { return v; } };
@@ -243,8 +251,8 @@ jobs:
             }
             for (const ids of Object.values(lanes)) if (ids.length > 1)
               report("one-job", wf, lineOf(wf, ids[1]), `${ids.join(", ")} each install on one lane; split a job only for a different lane`);
-            // 5. No edited trigger unless the workflow reads the title
-            if ([].concat(wf.on.pull_request?.types ?? []).includes("edited") && !readsTitle(wf))
+            // 5. No edited trigger unless the workflow reads the title or body
+            if ([].concat(wf.on.pull_request?.types ?? []).includes("edited") && !readsTitleOrBody(wf))
               report("no-edited", wf, 1, "pull_request types include edited; a body edit cancels or skips a real run");
             // 8. Title lint runs on title events: a push keeps the title, so no synchronize, named or default
             const pull_request = wf.on.pull_request;

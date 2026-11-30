@@ -64,14 +64,14 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 
 | Rule | Item | Flags when |
 | --- | --- | --- |
-| `runner-var` | 1 | `RSI_CI_RUNNER` is not `ci` |
+| `runner-var` | 1 | `RSI_CI_RUNNER` is not `ci`; public repos skip it |
 | `one-job` | 2 | two jobs install on one lane |
 | `lane` | 3 | a hard-coded lane |
 | `route` | 3 | a lane skips its overflow route |
 | `hosted` | 3 | GitHub-hosted |
 | `host` | 3 | outside rsi-k3s |
 | `timeout` | 4 | a job lacks `timeout-minutes` |
-| `no-edited` | 5 | `edited` without a title read |
+| `no-edited` | 5 | `edited` without a title or body read |
 | `main-cancel` | 5 | a `main` push cancels |
 | `skip-draft-stack` | 5 | a draft, or unfiltered lower layer, starts a pod |
 | `shallow` | 7 | `fetch-depth: 0` or `--unshallow` |
