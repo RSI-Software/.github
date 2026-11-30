@@ -31,17 +31,6 @@
   reason: verify-hosted smokes linux-arm64 on GitHub-hosted ubuntu-24.04-arm
   issue: RSI-1408
 
-- repo: bops
-  rule: shallow
-  job: release.yml/verify-and-build
-  reason: temporary; release checks still read a full clone (merge-base, git describe)
-  issue: RSI-1421
-
-- repo: vone-perf-lab
-  rule: stack-lint
-  reason: temporary; stack-lint needs a static config, and vite.config.ts exports a function
-  issue: RSI-1431
-
 - repo: rsi
   rule: lane
   job: arc-canary.yml/pod
