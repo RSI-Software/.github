@@ -1,5 +1,8 @@
 # Rerun lost runners
 
+> [!IMPORTANT]
+> [ghbd](https://github.com/RSI-Software/rsi/blob/main/apps/ghbd/README.md#reruns) reruns lost runners in every repo; **delete your caller**, `.github/workflows/rerun-lost-runner.yml`.
+
 `rerun-lost-runner.yml` reruns each job that lost its self-hosted runner or timed out.
 An evicted, drained or hard-killed runner pod is lost; a failing test is not.
 
@@ -51,24 +54,3 @@ GitHub reruns one job per request, only once the run finishes.
 - **Other retriable signals** stop at **3**
 - Runs on **Blacksmith**, a minute per call
 - A rerun **never hides** a real failure
-
-## Caller
-
-Add one file per repository and name each watched workflow:
-
-```yaml
-# .github/workflows/rerun-lost-runner.yml
-name: Rerun lost runners
-on:
-  workflow_run:
-    workflows: [CI, PR title, actionlint]
-    types: [completed]
-permissions:
-  actions: write
-  checks: read
-jobs:
-  rerun:
-    uses: RSI-Software/.github/.github/workflows/rerun-lost-runner.yml@main
-```
-
-`workflow_run` reads the caller from the default branch only.

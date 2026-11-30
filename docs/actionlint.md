@@ -70,12 +70,11 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 | `main-cancel` | 5 | a `main` push cancels |
 | `skip-draft-stack` | 5 | a draft or lower layer starts a pod |
 | `shallow` | 7 | `fetch-depth: 0` or `--unshallow` |
-| `rerun` | 8 | the rerun caller misses a workflow |
-| `pr-title` | 9 | no shared PR title caller |
-| `title-push` | 9 | PR title runs on `synchronize` |
-| `commitlint` | 9 | a step, config, or dependency |
-| `actionlint` | 10 | no shared actionlint caller |
-| `stack-lint` | 11 | lint config, no stack-lint step |
+| `pr-title` | 8 | no shared PR title caller |
+| `title-push` | 8 | PR title runs on `synchronize` |
+| `commitlint` | 8 | a step, config, or dependency |
+| `actionlint` | 9 | no shared actionlint caller |
+| `stack-lint` | 10 | lint config, no stack-lint step |
 | `k3s-pin` | | k3s-deploy below the minimum SHA |
 
 - **Fails** only on a rule in `FAIL`

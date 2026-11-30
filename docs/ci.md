@@ -7,7 +7,7 @@ Live cost per job: HQ's [Jobs](https://hq.rsi.nz/jobs).
 ## Checklist
 
 **A new repo starts** from the [`ci.yml` starter](../workflow-templates/ci.yml) on the org's New workflow page.
-It meets this list beside the [actionlint](actionlint.md), [PR title](pr-title.md), and [rerun](rerun-lost-runner.md) callers.
+It meets this list beside the [actionlint](actionlint.md) and [PR title](pr-title.md) callers.
 
 Every workflow that starts a runner pod:
 
@@ -18,12 +18,11 @@ Every workflow that starts a runner pod:
 5. Triggers, cancel, skips from [**snippets**](#snippets)
 6. **Baked [toolchain](#toolchain)** versions
 7. **Shallow checkout**; fetch only the base
-8. A [**rerun caller**](rerun-lost-runner.md)
-9. Title lint by [**PR title**](pr-title.md), not CI
-10. Workflow lint by [**actionlint**](actionlint.md)
-11. The stack lint [**drift check**](stack-lint.md)
-12. Test workers at the lane's [**cap**](#test-workers)
-13. `runs-on` **starts with** [`inputs.runner`](#bench)
+8. Title lint by [**PR title**](pr-title.md), not CI
+9. Workflow lint by [**actionlint**](actionlint.md)
+10. The stack lint [**drift check**](stack-lint.md)
+11. Test workers at the lane's [**cap**](#test-workers)
+12. `runs-on` **starts with** [`inputs.runner`](#bench)
 
 Org variables never reach private repos on GitHub Free, so each repo sets its own.
 Split a job only when part of it needs a different lane.
@@ -124,7 +123,7 @@ Any other version **downloads every run**.
 
 ## Timeouts and reruns
 
-The [rerun caller](rerun-lost-runner.md) retries lost runners and timeouts, up to 3 runs.
+[ghbd](https://github.com/RSI-Software/rsi/blob/main/apps/ghbd/README.md#reruns) reruns lost runners and timeouts in every repo; no caller workflow.
 
 - With **no timeout**, a hang holds a slot **6 h, 3 times**
 - A **deterministic failure** repeats on rerun
@@ -157,8 +156,7 @@ A head is green only when a check succeeded.
 - A **`workflow_run` check** is **not proof**
 - **Required checks** are **unenforced** on GitHub Free
 
-A rerun caller is a `workflow_run` trigger.
-So one cheap job runs on every ready PR and succeeds; never path-filter its `pull_request` trigger.
+One cheap job runs on every ready PR and succeeds; never path-filter its `pull_request` trigger.
 
 ## Footguns
 
@@ -167,7 +165,6 @@ So one cheap job runs on every ready PR and succeeds; never path-filter its `pul
 - **Secrets reach** any pushed branch
 - A deploy **gates on CI status**, never reruns CI
 - **Hosted runners bill** private repos
-- **Rerun callers** run on Blacksmith, so **bill too**
 - The next lane deploy **reverts a manual ARC patch**
 - **Re-enabling** a disabled workflow **restores cost**
 - **Workflow text in tests** breaks on CI edits

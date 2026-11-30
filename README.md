@@ -4,8 +4,6 @@ Organization-wide GitHub defaults live here.
 The new-issue page links to Linear, where work is tracked.
 Repositories can override these defaults with their own community health files.
 
-See [Rerun lost runners](docs/rerun-lost-runner.md) for the shared CI retry workflow.
-
 See [actionlint](docs/actionlint.md) for the shared workflow lint.
 
 See [PR title](docs/pr-title.md) for the shared pull-request title lint.

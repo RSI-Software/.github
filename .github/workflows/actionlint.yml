@@ -203,34 +203,24 @@ jobs:
             // 5. No edited trigger unless the workflow reads the title
             if ([].concat(wf.on.pull_request?.types ?? []).includes("edited") && !readsTitle(wf))
               report("no-edited", wf, 1, "pull_request types include edited; a body edit cancels or skips a real run");
-            // 9. Title lint runs on title events: a push keeps the title, so no synchronize, named or default
+            // 8. Title lint runs on title events: a push keeps the title, so no synchronize, named or default
             const pull_request = wf.on.pull_request;
             if (pull_request !== undefined && (Object.values(wf.jobs).some((job) => shared(job.uses, "pr-title.yml")) || (SELF && wf.file === `${dir}/pr-title.yml`))
               && [].concat(pull_request?.types ?? ["opened", "synchronize", "reopened"]).includes("synchronize"))
               report("title-push", wf, lineOf(wf, "pull_request"), "PR title runs on synchronize; a push keeps the title, so list pull_request types without it");
-            // 9. Title lint, never commitlint: a step that runs it, by action or command
+            // 8. Title lint, never commitlint: a step that runs it, by action or command
             for (const [id, job] of Object.entries(wf.jobs)) if (steps(job).some((s) => /commitlint/i.test(s.uses ?? "") || /(^|[\s/])commitlint(\.sh)?(\s|$)/m.test(s.run ?? "")))
               report("commitlint", wf, lineOf(wf, id), `${id}: runs commitlint; the shared PR title check replaces it`);
           }
 
-          // 8. Rerun caller watches every workflow that starts a self-hosted runner
-          const rerun = workflows.filter((wf) => Object.values(wf.jobs).some((job) => shared(job.uses, "rerun-lost-runner.yml")));
-          const watched = new Set(rerun.flatMap((wf) => [].concat(wf.on.workflow_run?.workflows ?? [])));
-          const missing = workflows.filter((wf) => !rerun.includes(wf)
-            && Object.keys(wf.on).some((t) => t !== "workflow_call")
-            && Object.values(wf.jobs).some((job) => job.uses || !hosted(job))
-            && !watched.has(wf.name)).map((wf) => wf.name);
-          if (missing.length) report("rerun", rerun[0] ?? null, 1, rerun.length
-            ? `workflow_run.workflows misses ${missing.join(", ")}`
-            : `no rerun-lost-runner caller; it would watch ${missing.join(", ")}`);
-          // 9. Title lint through the shared PR title workflow
+          // 8. Title lint through the shared PR title workflow
           if (!calls("pr-title.yml")) report("pr-title", null, 0, "no caller of the shared pr-title workflow");
           if (fs.readdirSync(".").some((f) => /^(\.commitlintrc|commitlint\.config)/.test(f))
             || /"@commitlint\//.test(fs.existsSync("package.json") ? fs.readFileSync("package.json", "utf8") : ""))
             report("commitlint", null, 0, "commitlint config or dependency; the shared PR title check replaces it");
-          // 10. Workflow lint
+          // 9. Workflow lint
           if (!calls("actionlint.yml")) report("actionlint", null, 0, "no caller of the shared actionlint workflow");
-          // 11. Stack lint, where the repository has a root lint config and is not the authority
+          // 10. Stack lint, where the repository has a root lint config and is not the authority
           if (["vite.config.ts", ".oxlintrc.json"].some((f) => fs.existsSync(f)) && !fs.existsSync("stack.oxlintrc.json")
             && !workflows.some((wf) => Object.values(wf.jobs).some((job) => steps(job).some((s) => /^(RSI-Software\/\.github\/|\.\/)actions\/stack-lint(@|$)/.test(s.uses ?? "")))))
             report("stack-lint", null, 0, "root lint config, but no RSI-Software/.github/actions/stack-lint step");

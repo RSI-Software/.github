@@ -22,11 +22,6 @@ ALIGNED = {
     "ci.yml": (ROOT / "workflow-templates/ci.yml").read_text(),
     "pr-title.yml": caller("PR title", "pr-title.yml", {"pull_request": {"types": ["opened", "edited"]}}),
     "actionlint.yml": caller("actionlint", "actionlint.yml"),
-    "rerun-lost-runner.yml": {
-        "name": "Rerun lost runners",
-        "on": {"workflow_run": {"workflows": ["CI", "PR title", "actionlint"], "types": ["completed"]}},
-        "jobs": {"rerun": {"uses": SHARED + "rerun-lost-runner.yml@main"}},
-    },
     "hosted.yml": "# ci-policy: allow hosted needs macOS\n" + json.dumps(
         {"on": {"schedule": [{"cron": "0 0 * * *"}]},
          "jobs": {"mac": {"runs-on": "macos-15", "timeout-minutes": 5, "steps": [{"run": "true"}]}}}),
@@ -50,7 +45,7 @@ DRIFTED = {
     },
 }
 RULES = {"runner-var", "one-job", "lane", "hosted", "host", "timeout", "no-edited", "main-cancel",
-         "skip-draft-stack", "shallow", "rerun", "pr-title", "commitlint", "actionlint",
+         "skip-draft-stack", "shallow", "pr-title", "commitlint", "actionlint",
          "stack-lint", "k3s-pin"}
 
 
