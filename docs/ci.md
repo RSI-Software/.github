@@ -11,7 +11,7 @@ It meets this list beside the [actionlint](actionlint.md) and [PR title](pr-titl
 
 Every workflow that starts a runner pod:
 
-1. Repo variable **`RSI_CI_RUNNER=ci`**
+1. Repo variable **`RSI_CI_RUNNER=ci`**; a public repo needs none
 2. **One job**, with one checkout and one install
 3. The **smallest [lane](#lanes)** that fits
 4. **`timeout-minutes`** about **3× the job's p50**

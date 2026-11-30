@@ -170,8 +170,11 @@ jobs:
           const shared = (uses, name) => new RegExp(`^(RSI-Software/\\.github/|\\./)\\.github/workflows/${escape(name)}(@|$)`).test(uses ?? "");
           const calls = (name) => workflows.some((wf) => Object.values(wf.jobs).some((job) => shared(job.uses, name))
             || (SELF && wf.file === `${dir}/${name}` && (wf.on.pull_request !== undefined || wf.on.push !== undefined)));
-          // A title or body read: an expression, or one PR fetched for its body. A comment line never counts.
-          const readsTitleOrBody = (wf) => wf.lines.some((l) => !/^\s*#/.test(l) && /(pull_request|changes)\.(title|body)\b|\/pulls\/[^\s/]+\s.*\.body\b/.test(l))
+          // A title or body read, in the parsed values (no YAML comments): an expression in braces, which GitHub fills even in a
+          // shell comment, else an expression or one PR fetched for its body outside a shell comment.
+          const strings = (v) => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
+          const readsTitleOrBody = (wf) => strings(wf.doc).some((s) => /\$\{\{[^}]*(pull_request|changes)\.(title|body)\b/.test(s)
+            || s.split("\n").some((l) => /(pull_request|changes)\.(title|body)\b|\/pulls\/[^\s/]+\s.*\.body\b/.test(l.replace(/(^|[\s;])#.*$/, ""))))
             || Object.values(wf.jobs).some((job) => shared(job.uses, "pr-title.yml"));
           // runs-on labels, through one matrix key; a vars.RSI_CI_* lane resolves to rsi-k3s.
           function labels(job) {
@@ -200,7 +203,7 @@ jobs:
 
           // 1. Repo variable; a public repository's fork PRs never start an rsi-k3s pod, so it needs none
           if (process.env.REPOSITORY_VISIBILITY === "public")
-            console.log("::notice title=ci-policy runner-var::a public repository; RSI_CI_RUNNER unchecked, jobs fall back off rsi-k3s");
+            console.log("::notice title=ci-policy runner-var::a public repository; RSI_CI_RUNNER unchecked");
           else if (process.env.RSI_CI_RUNNER !== "ci")
             report("runner-var", null, 0, `repository variable RSI_CI_RUNNER is "${process.env.RSI_CI_RUNNER ?? ""}", not "ci": jobs skip rsi-k3s`);
 
