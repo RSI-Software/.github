@@ -34,13 +34,13 @@
 - repo: bops
   rule: shallow
   job: release.yml/verify-and-build
-  reason: judges public surfaces against the previous release tag, found by git describe
+  reason: temporary; release checks still read a full clone (merge-base, git describe)
   issue: RSI-1421
 
 - repo: vone-perf-lab
   rule: stack-lint
-  reason: vite.config.ts is a plain Vite function config; oxlint runs on its defaults, so no stack rules to check
-  issue: RSI-1407
+  reason: temporary; stack-lint needs a static config, and vite.config.ts exports a function
+  issue: RSI-1431
 
 - repo: rsi
   rule: lane
