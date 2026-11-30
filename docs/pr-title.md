@@ -26,8 +26,6 @@ A set `scopes` input makes a scope required.
 
 ## Caller
 
-The workflow name must stay `PR title`: the [rerun caller](rerun-lost-runner.md#caller) lists it by name.
-
 ```yaml
 name: PR title
 on:

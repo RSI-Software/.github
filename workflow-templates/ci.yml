@@ -1,5 +1,5 @@
 # Org starter: docs/ci.md in one job. Needs repo variable RSI_CI_RUNNER=ci and
-# the actionlint, PR title, and rerun-lost-runner callers.
+# the actionlint and PR title callers.
 name: CI
 
 on:
