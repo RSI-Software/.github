@@ -20,6 +20,7 @@ A set `scopes` input makes a scope required.
 
 - Runs on the **`ci` [lane](ci.md#runs-on)**
 - **Skips drafts**, with no runner
+- **Pushes never run it**: no `synchronize`
 - **Edits run** only when the **title changed**
 - Runs on **every stack layer**; it is cheap
 
@@ -31,7 +32,7 @@ The workflow name must stay `PR title`: the [rerun caller](rerun-lost-runner.md#
 name: PR title
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    types: [opened, edited, reopened, ready_for_review]
 permissions: {}
 concurrency:
   group: pr-title-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && github.event.changes.title.from == null && '-skipped' || '' }}
