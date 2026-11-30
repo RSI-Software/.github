@@ -184,10 +184,12 @@ jobs:
             return [].concat((key && job.strategy?.matrix?.[key]) || job["runs-on"] || []).map(String);
           }
           const hosted = (job) => labels(job)?.some((l) => /^(ubuntu|windows|macos)-/.test(l)) ?? false;
-          // A public repository runs standard GitHub-hosted runners free; larger runners (-large, -xlarge) bill it anyway.
+          // A public repository runs standard GitHub-hosted runners free; any other label, such as a larger runner, bills it anyway.
           // https://docs.github.com/en/billing/concepts/product-billing/github-actions
+          // https://docs.github.com/en/actions/reference/runners/github-hosted-runners
           const PUBLIC = process.env.REPOSITORY_VISIBILITY === "public";
-          const free = (job) => PUBLIC && labels(job).every((l) => !/-x?large$/.test(l));
+          const STANDARD = /^(ubuntu-(latest|slim|\d\d\.\d\d(-arm)?)|windows-(latest|\d{4}(-vs\d{4})?|11(-vs\d{4})?-arm)|macos-(latest|\d+(-intel)?))$/;
+          const free = (job) => PUBLIC && labels(job).every((l) => STANDARD.test(l));
           let freeJobs = 0;
           // Each runs-on expression that derives a lane from vars.RSI_CI_*, through one matrix key.
           function derived(job) {
