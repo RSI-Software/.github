@@ -84,24 +84,34 @@ class CiPolicy(unittest.TestCase):
 
     def test_only_the_org_list_waives_and_each_waiver_prints(self):
         job = lambda runs_on: {"runs-on": runs_on, "timeout-minutes": 5, "steps": [{"run": "true"}]}
-        lan = {"on": {"workflow_call": None}, "jobs": {"build": job("ci"), "mac": job("macos-15")}}
-        waive = lambda repo, rule: {"repo": repo, "rule": rule, "reason": "why", "issue": "RSI-1"}
-        exceptions = [waive("example", "runner-var"), waive("example", "hosted"), waive("example", "shallow"), waive("other", "lane")]
+        lan = {"on": {"workflow_call": None}, "jobs": {"build": job("ci"), "zot": job("ci"), "mac": job("macos-15")}}
+        waive = lambda repo, rule, **job: {"repo": repo, "rule": rule, **job, "reason": "why", "issue": "RSI-1"}
+        exceptions = [waive("example", "runner-var"), waive("example", "hosted"), waive("example", "lane", job="lan.yml/zot"),
+                      waive("example", "shallow"), waive("other", "lane")]
         code, out = policy({**ALIGNED, "lan.yml": "# ci-policy: allow lane needs the LAN\n" + json.dumps(lan)}, runner="", exceptions=exceptions)
-        self.assertEqual((code, re.findall(r"^::(\w+).*title=ci-policy ([\w -]+)::", out, re.M)), (0, [
-            ("notice", "runner-var"), ("warning", "allow-comment"), ("warning", "lane"), ("notice", "hosted"),
-            ("notice", "waived runner-var"), ("notice", "waived hosted"), ("notice", "waived shallow")]), out)
+        # A job-scoped entry waives only its job; an entry that waives nothing warns as stale.
+        self.assertEqual((code, re.findall(r"^::(\w+).*title=ci-policy ([\w -]+)::(\w*)", out, re.M)), (0, [
+            ("notice", "runner-var", "repository"), ("warning", "allow-comment", "a"), ("warning", "lane", "build"),
+            ("notice", "lane", "zot"), ("notice", "hosted", "mac"), ("notice", "waived runner-var", "1"),
+            ("notice", "waived hosted", "1"), ("notice", "waived lane", "lan"), ("warning", "waived shallow", "0")]), out)
+
+    def test_paths_filtered_pull_request_runs_every_stack_layer(self):
+        # GitHub filters a stack's top layer against the layer below, so a paths-filtered workflow skips drafts only (RSI-870).
+        job = {"if": "!github.event.pull_request.draft", "runs-on": "${{ vars.RSI_CI_RUNNER }}", "timeout-minutes": 5, "steps": [{"run": "true"}]}
+        for key, warns in (("paths", []), ("paths-ignore", []), ("branches", ["skip-draft-stack"])):
+            code, out = policy({**ALIGNED, "scoped.yml": {"on": {"pull_request": {key: ["src/**"]}}, "jobs": {"test": job}}})
+            self.assertEqual(re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M), warns, out)
 
     def test_org_list_entries_are_complete_and_unique(self):
         entries = subprocess.run(["bun", "-e", "console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text())))", str(EXCEPTIONS)],
                                  capture_output=True, text=True, check=True).stdout
         pairs = []
         for e in json.loads(entries):
-            self.assertEqual(set(e), {"repo", "rule", "reason", "issue"}, e)
+            self.assertIn(set(e) - {"job"}, [{"repo", "rule", "reason", "issue"}], e)
             self.assertIn(e["rule"], set(re.findall(r'report\("([\w-]+)"', SCRIPT)), e)
             self.assertRegex(e["issue"], r"^(RSI|VONE|FIX)-\d+$", e)
             self.assertTrue(e["reason"].strip(), e)
-            pairs.append((e["repo"], e["rule"]))
+            pairs.append((e["repo"], e["rule"], e.get("job")))
         self.assertEqual(len(pairs), len(set(pairs)), pairs)
 
     def test_lane_without_its_route_fails(self):

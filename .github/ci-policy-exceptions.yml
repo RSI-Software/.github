@@ -1,5 +1,6 @@
 # The only ci-policy exceptions: see docs/actionlint.md#exceptions.
-# Each waives one rule for one RSI-Software repository; every ci-policy run prints its waivers.
+# Each waives one rule for one RSI-Software repository, or for one `job: <workflow file>/<job id>` there;
+# every ci-policy run prints its waivers, and warns on one that waives nothing.
 
 - repo: .github
   rule: runner-var
@@ -90,3 +91,87 @@
   rule: stack-lint
   reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
   issue: RSI-1407
+
+- repo: rsi
+  rule: lane
+  job: arc-canary.yml/pod
+  reason: proves each rsi-k3s lane in turn; an overflow runner proves nothing
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: arc-canary.yml/canary
+  reason: proves a real repo check passes on the ci lane itself
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: cliproxy.yml/usage-pin
+  reason: reads zot on the cluster LAN, as k3s-deploy does
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: images.yml/build
+  reason: pushes images to zot through in-cluster BuildKit
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: pins.yml/pins
+  reason: tags pinned digests in zot, reachable only in the cluster
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: rsi-agent.yml/image
+  reason: builds on buildkitd-pr, reachable only in the cluster
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: rsi-agent.yml/prepare
+  reason: reads the live pins and bootstrap copy on the cluster LAN
+  issue: RSI-1411
+
+- repo: rsi
+  rule: host
+  job: cluster-deploy.yml/deploy
+  reason: applies ARC lanes and their controller as cluster admin, so never runs on them
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: checks.yml/verify
+  reason: release tests read piece tags across all history; blobs stay lazy
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: cliproxy-vehicle.yml/vehicle
+  reason: the vehicle clones a bundle of HEAD; a shallow bundle clones broken
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: cluster-deploy.yml/deploy
+  reason: diffs against the last green deploy, any number of commits back
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: images.yml/build
+  reason: diffs against the pushed-over commit; git describe reads tags
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: rsi-agent.yml/prepare
+  reason: reads history back to the live bot release for breaking commits
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: rsi-release.yml/tag
+  reason: tags each changed piece since its last tag, any depth back
+  issue: RSI-1411

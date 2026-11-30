@@ -71,7 +71,7 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 | `timeout` | 4 | a job lacks `timeout-minutes` |
 | `no-edited` | 5 | `edited` without a title read |
 | `main-cancel` | 5 | a `main` push cancels |
-| `skip-draft-stack` | 5 | a draft or lower layer starts a pod |
+| `skip-draft-stack` | 5 | a draft, or unfiltered lower layer, starts a pod |
 | `shallow` | 7 | `fetch-depth: 0` or `--unshallow` |
 | `pr-title` | 8 | no shared PR title caller |
 | `title-push` | 8 | PR title runs on `synchronize` |
@@ -93,18 +93,21 @@ A rule **warns** until **every caller passes it**, then **joins `FAIL`**.
 ## Exceptions
 
 [`ci-policy-exceptions.yml`](../.github/ci-policy-exceptions.yml) is the **only** exception list.
-Each entry **waives one rule** for **one repository**:
+Each entry **waives one rule** for **one repository**, or for **one job** there:
 
 ```yaml
 - repo: example
   rule: host
+  job: deploy.yml/staging
   reason: deploys run on the staging host
   issue: RSI-123
 ```
 
 - Needs **`repo`, `rule`, `reason`, `issue`**
+- **`job`**: `<workflow file>/<job id>`; name it for job findings
 - A waived finding prints as a **notice**, never fails
-- Each run prints **one notice per waived rule**
+- Each run prints **one notice per entry**
+- An entry that **waives nothing warns**: remove it
 - A repo's own comment **waives nothing**: `allow-comment`
 - Callers read the list on **`main`**; this repository reads its checkout
 - An **unreadable list** warns and waives nothing
