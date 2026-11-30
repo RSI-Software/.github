@@ -97,3 +97,45 @@
   job: rsi-release.yml/tag
   reason: tags each changed piece since its last tag, any depth back
   issue: RSI-1411
+
+- repo: t3code-hyprws
+  rule: shallow
+  job: hyprws-ci.yml/check
+  reason: the fork ledger, fixup-fold and rebase scan walk every fork commit since the upstream merge base
+  issue: RSI-1449
+
+- repo: t3code-hyprws
+  rule: shallow
+  job: hyprws-ci.yml/merge-tree
+  reason: git merge-tree against upstream/main needs the merge base with upstream
+  issue: RSI-1449
+
+- repo: t3code-hyprws
+  rule: shallow
+  job: hyprws-ci.yml/test_scripts
+  reason: the upstream client compat test reads git merge-base HEAD upstream/main
+  issue: RSI-1449
+
+- repo: t3code-hyprws
+  rule: shallow
+  job: hyprws-release.yml/preflight
+  reason: resolves a stable sha from history, then its upstream base by merge-base and git describe
+  issue: RSI-1449
+
+- repo: t3code-hyprws
+  rule: shallow
+  job: hyprws-stable.yml/cut
+  reason: fork-stable-cut.ts merge-bases each candidate commit with upstream main
+  issue: RSI-1449
+
+- repo: t3code-hyprws
+  rule: shallow
+  job: hyprws-upstream-sync.yml/mirror
+  reason: pushes upstream main and every upstream tag to the fork, which needs their full history
+  issue: RSI-1449
+
+- repo: t3code-hyprws
+  rule: shallow
+  job: hyprws-upstream-sync.yml/sync
+  reason: rebases the fork stack onto a new upstream tag
+  issue: RSI-1449
