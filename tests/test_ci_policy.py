@@ -74,7 +74,8 @@ class CiPolicy(unittest.TestCase):
         self.assertEqual((code, re.findall(r"^::\w+.*$", out, re.M)), (0, []), out)
 
     def test_each_rule_warns_on_drift_and_never_fails(self):
-        code, out = policy(DRIFTED, runner="")
+        # actionlint.yml quotes each written exception in its hints; quotes never waive a rule.
+        code, out = policy({**DRIFTED, "actionlint.yml": WORKFLOW}, runner="")
         self.assertEqual(code, 0, out)
         self.assertNotIn("::error", out)
         self.assertEqual(set(re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), RULES, out)
@@ -84,6 +85,13 @@ class CiPolicy(unittest.TestCase):
             on = {"pull_request": {"types": types} if types else None}
             code, out = policy({**ALIGNED, "pr-title.yml": caller("PR title", "pr-title.yml", on)})
             self.assertEqual((code, re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), (0, ["title-push"]), out)
+
+    def test_written_exceptions_allow_a_literal_lane_and_runner_var(self):
+        lan = {"on": {"workflow_call": None}, "jobs": {"build": {"runs-on": "ci", "timeout-minutes": 5, "steps": [{"run": "true"}]}}}
+        workflows = {**ALIGNED, "ci.yml": "# ci-policy: allow runner-var public\n" + ALIGNED["ci.yml"],
+                     "lan.yml": "# ci-policy: allow lane needs the LAN\n" + json.dumps(lan)}
+        code, out = policy(workflows, runner="")
+        self.assertEqual((code, re.findall(r"^::\w+.*$", out, re.M)), (0, []), out)
 
     def test_lane_without_its_route_fails(self):
         route = "fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')"
