@@ -232,8 +232,8 @@ jobs:
             report("commitlint", null, 0, "commitlint config or dependency; the shared PR title check replaces it");
           // 9. Workflow lint
           if (!calls("actionlint.yml")) report("actionlint", null, 0, "no caller of the shared actionlint workflow");
-          // 10. Stack lint, where the repository has a root lint config and is not the authority
-          if (["vite.config.ts", ".oxlintrc.json"].some((f) => fs.existsSync(f)) && !fs.existsSync("stack.oxlintrc.json")
+          // 10. Stack lint, where the repository has a root lint config
+          if (["vite.config.ts", ".oxlintrc.json"].some((f) => fs.existsSync(f))
             && !workflows.some((wf) => Object.values(wf.jobs).some((job) => steps(job).some((s) => /^(RSI-Software\/\.github\/|\.\/)actions\/stack-lint(@|$)/.test(s.uses ?? "")))))
             report("stack-lint", null, 0, "root lint config, but no RSI-Software/.github/actions/stack-lint step");
           // k3s-deploy pins a full SHA at or above K3S_MIN

@@ -55,6 +55,8 @@ def policy(workflows, runner="ci", exceptions=()):
         for name, body in workflows.items():
             (root / ".github/workflows" / name).write_text(body if isinstance(body, str) else json.dumps(body))
         (root / "vite.config.ts").write_text("export default {}\n")
+        # A rules copy never exempts a repo from stack-lint.
+        (root / "stack.oxlintrc.json").write_text("{}\n")
         script = root / "ci-policy.js"
         script.write_text(SCRIPT)
         (root / "exceptions.yml").write_text(json.dumps(list(exceptions)))
