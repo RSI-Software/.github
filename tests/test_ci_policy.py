@@ -47,6 +47,7 @@ DRIFTED = {
 RULES = {"runner-var", "one-job", "lane", "hosted", "host", "timeout", "no-edited", "main-cancel",
          "skip-draft-stack", "shallow", "pr-title", "commitlint", "actionlint",
          "stack-lint", "k3s-pin"}
+PROMOTED = {"runner-var", "timeout", "no-edited"}
 
 
 def policy(workflows, runner="ci"):
@@ -68,12 +69,12 @@ class CiPolicy(unittest.TestCase):
         code, out = policy(ALIGNED)
         self.assertEqual((code, re.findall(r"^::\w+.*$", out, re.M)), (0, []), out)
 
-    def test_each_rule_warns_on_drift_and_never_fails(self):
+    def test_each_rule_flags_drift_and_only_promoted_rules_fail(self):
         # actionlint.yml quotes each written exception in its hints; quotes never waive a rule.
         code, out = policy({**DRIFTED, "actionlint.yml": WORKFLOW}, runner="")
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("::error", out)
-        self.assertEqual(set(re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), RULES, out)
+        found = lambda level: set(re.findall(rf"^::{level}.*title=ci-policy ([\w-]+)::", out, re.M))
+        self.assertEqual((code, found("error")), (2, PROMOTED), out)
+        self.assertEqual(found("warning") | found("error"), RULES, out)
 
     def test_title_caller_on_push_warns(self):
         for types in (["opened", "synchronize"], None):

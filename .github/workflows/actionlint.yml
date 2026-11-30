@@ -1,5 +1,5 @@
 # Lints the caller's GitHub Actions workflows with pinned, checksum-verified
-# actionlint and shellcheck, then warns on drift from the org CI checklist
+# actionlint and shellcheck, then checks drift from the org CI checklist
 # (docs/ci.md). Runs on the caller's RSI_CI_RUNNER, so private repos bill no
 # hosted minutes. Callers grant `contents: read`; see docs/actionlint.md.
 name: actionlint
@@ -55,7 +55,7 @@ jobs:
         continue-on-error: true
         with:
           bun-version: 1.4.4
-      # One rule per docs/ci.md checklist item. Each warns until its id joins FAIL.
+      # One rule per docs/ci.md checklist item. Each warns until every caller passes it, then joins FAIL.
       - name: Check CI policy
         if: ${{ !cancelled() }}
         env:
@@ -64,7 +64,7 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/ci-policy.js" <<'JS'
           const fs = require("node:fs");
-          const FAIL = new Set(["route"]); // rule ids that fail instead of warn
+          const FAIL = new Set(["no-edited", "route", "runner-var", "timeout"]); // rule ids that fail instead of warn
           const K3S_MIN = "fdbf1c9e73dd98c410c7c66bbf9a41f1d6727cd9"; // minimum k3s-deploy pin: rsi#1198
           const SELF = process.env.GITHUB_REPOSITORY === "RSI-Software/.github";
           let findings = 0, failed = false;
