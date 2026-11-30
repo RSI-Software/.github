@@ -184,6 +184,11 @@ jobs:
             return [].concat((key && job.strategy?.matrix?.[key]) || job["runs-on"] || []).map(String);
           }
           const hosted = (job) => labels(job)?.some((l) => /^(ubuntu|windows|macos)-/.test(l)) ?? false;
+          // A public repository runs standard GitHub-hosted runners free; larger runners (-large, -xlarge) bill it anyway.
+          // https://docs.github.com/en/billing/concepts/product-billing/github-actions
+          const PUBLIC = process.env.REPOSITORY_VISIBILITY === "public";
+          const free = (job) => PUBLIC && labels(job).every((l) => !/-x?large$/.test(l));
+          let freeJobs = 0;
           // Each runs-on expression that derives a lane from vars.RSI_CI_*, through one matrix key.
           function derived(job) {
             const on = job["runs-on"], key = /matrix\.([\w-]+)/.exec(JSON.stringify(on ?? ""))?.[1], m = job.strategy?.matrix;
@@ -202,7 +207,7 @@ jobs:
           const install = /\b(bun|npm|pnpm|yarn)\s+(install|ci|i)\b/;
 
           // 1. Repo variable; a public repository's fork PRs never start an rsi-k3s pod, so it needs none
-          if (process.env.REPOSITORY_VISIBILITY === "public")
+          if (PUBLIC)
             console.log("::notice title=ci-policy runner-var::a public repository; RSI_CI_RUNNER unchecked");
           else if (process.env.RSI_CI_RUNNER !== "ci")
             report("runner-var", null, 0, `repository variable RSI_CI_RUNNER is "${process.env.RSI_CI_RUNNER ?? ""}", not "ci": jobs skip rsi-k3s`);
@@ -227,7 +232,8 @@ jobs:
               const text = JSON.stringify(job["runs-on"] ?? "");
               const runner = labels(job);
               // 3. Lane from RSI_CI_RUNNER; a literal lane, hosted and host runners need an org exception
-              if (runner && hosted(job)) report("hosted", wf, line, `${id}: runs-on ${runner} bills hosted minutes`, id);
+              if (runner && hosted(job) && free(job)) freeJobs++;
+              else if (runner && hosted(job)) report("hosted", wf, line, `${id}: runs-on ${runner} bills hosted minutes`, id);
               else if (runner?.every((l) => /^ci(-docker|-docker-heavy|-heavy|-e2e|-urgent)?$/.test(l))) report("lane", wf, line, `${id}: runs-on ${runner} hard-codes a lane; derive it from vars.RSI_CI_RUNNER`, id);
               else if (runner) report("host", wf, line, `${id}: runs-on ${runner} is outside rsi-k3s`, id);
               if (derived(job).some(unrouted)) report("route", wf, line, `${id}: runs-on skips its lane's overflow route; use the route-first shape: https://github.com/RSI-Software/.github/blob/main/docs/ci.md#runs-on`, id);
@@ -286,6 +292,7 @@ jobs:
             if (!["ahead", "identical"].includes(status))
               report("k3s-pin", wf, lineOf(wf, id), `${id}: k3s-deploy@${ref.slice(0, 7)} is ${status ?? "unverified"} against minimum ${K3S_MIN.slice(0, 7)}`, id);
           }
+          if (PUBLIC) console.log(`::notice title=ci-policy hosted::a public repository; ${freeJobs} job(s) on standard GitHub-hosted runners run free, unchecked`);
           // An entry that waives nothing is stale: it warns until it leaves the list.
           for (const e of waived) console.log(`::${e.hits ? "notice" : "warning"} title=ci-policy waived ${e.rule}::${e.job ? `${e.job}: ` : ""}${e.hits} finding(s) waived; ${e.reason} (${e.issue})`);
           console.log(`ci-policy: ${findings} finding(s) in ${workflows.length} workflow(s), ${waived.length} exception(s)`);

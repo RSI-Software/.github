@@ -68,7 +68,7 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 | `one-job` | 2 | two jobs install on one lane |
 | `lane` | 3 | a hard-coded lane |
 | `route` | 3 | a lane skips its overflow route |
-| `hosted` | 3 | GitHub-hosted |
+| `hosted` | 3 | GitHub-hosted; public repos skip all but larger runners |
 | `host` | 3 | outside rsi-k3s |
 | `timeout` | 4 | a job lacks `timeout-minutes` |
 | `no-edited` | 5 | `edited` without a title or body read |
