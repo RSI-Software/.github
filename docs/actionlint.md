@@ -10,7 +10,7 @@
 - Runs on the **`ci` [lane](ci.md#runs-on)**
 - Lints the caller's **`.github/workflows/`**
 - **Skips workflows** the repository **disabled**, with a notice each
-- An **unread state checks all**; private callers grant `actions: read`
+- An **unread state checks all**, as in a **private** repository
 - **Skips drafts** and lower native-stack layers
 
 The pins live in [`actionlint.yml`](../.github/workflows/actionlint.yml).

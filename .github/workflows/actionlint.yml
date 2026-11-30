@@ -58,7 +58,7 @@ jobs:
           const api = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows?per_page=100`;
           const get = (headers) => fetch(api, { headers, signal: AbortSignal.timeout(30_000) }).then((r) => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)));
           try {
-            // Callers grant contents: read, not actions: read; a public repository's list needs no token.
+            // The job grants contents: read, not actions: read; a public repository's list needs no token, a private one stays unread.
             const token = process.env.GITHUB_TOKEN;
             const { workflows } = await (token ? get({ authorization: `Bearer ${token}` }).catch(() => get({})) : get({}));
             const off = workflows.filter((w) => w.state.startsWith("disabled"));
