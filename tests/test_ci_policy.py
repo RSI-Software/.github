@@ -129,12 +129,13 @@ class CiPolicy(unittest.TestCase):
     def test_public_repository_skips_runner_variable_and_free_hosted_runners(self):
         # Standard GitHub-hosted runners are free on public repositories; other labels, such as larger runners, bill them anyway.
         job = lambda runs_on: {"runs-on": runs_on, "timeout-minutes": 5, "steps": [{"run": "true"}]}
-        hosted = {"on": {"workflow_call": None}, "jobs": {"std": job("ubuntu-latest"), "big": job("ubuntu-24.04-16core")}}
+        mix = {**job("${{ matrix.os }}"), "strategy": {"matrix": {"os": ["ubuntu-latest"], "include": [{"os": "macos-15-xlarge"}]}}}
+        hosted = {"on": {"workflow_call": None}, "jobs": {"std": job("ubuntu-latest"), "big": job("ubuntu-24.04-16core"), "mix": mix}}
         found = lambda out: re.findall(r"^::(\w+).*title=ci-policy ([\w-]+)::(\w*)", out, re.M)
         code, out = policy({**ALIGNED, "hosted.yml": hosted}, runner="", visibility="public")
-        self.assertEqual((code, found(out)), (0, [("notice", "runner-var", "a"), ("warning", "hosted", "big"), ("notice", "hosted", "a")]), out)
+        self.assertEqual((code, found(out)), (0, [("notice", "runner-var", "a"), ("warning", "hosted", "big"), ("warning", "hosted", "mix"), ("notice", "hosted", "a")]), out)
         code, out = policy({**ALIGNED, "hosted.yml": hosted})
-        self.assertEqual((code, found(out)), (0, [("warning", "hosted", "std"), ("warning", "hosted", "big")]), out)
+        self.assertEqual((code, found(out)), (0, [("warning", "hosted", "std"), ("warning", "hosted", "big"), ("warning", "hosted", "mix")]), out)
 
     def test_paths_filtered_pull_request_runs_every_stack_layer(self):
         # GitHub filters a stack's top layer against the layer below, so a paths-filtered workflow skips drafts only (RSI-870).
