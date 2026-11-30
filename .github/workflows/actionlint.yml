@@ -69,19 +69,20 @@ jobs:
           const FAIL = new Set(["no-edited", "route", "runner-var", "timeout"]); // rule ids that fail instead of warn
           const K3S_MIN = "fdbf1c9e73dd98c410c7c66bbf9a41f1d6727cd9"; // minimum k3s-deploy pin: rsi#1198
           const SELF = process.env.GITHUB_REPOSITORY === "RSI-Software/.github";
-          // The org exception list waives a rule for one repo; a waived finding is a notice and never fails.
+          // The org exception list waives a rule for one repo, or for one job when an entry names it; a waived finding is a notice and never fails.
           const LIST = ".github/ci-policy-exceptions.yml";
-          const waived = new Map(await (SELF ? Bun.file(LIST).text() : fetch(process.env.CI_POLICY_EXCEPTIONS, { signal: AbortSignal.timeout(30_000) }).then((r) => r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-            .then((text) => Bun.YAML.parse(text).filter((e) => `RSI-Software/${e.repo}` === process.env.GITHUB_REPOSITORY).map((e) => [e.rule, { ...e, hits: 0 }]))
-            .catch((error) => { console.log(`::warning title=ci-policy exceptions::org exception list unreadable (${error.message}); nothing waived`); return []; }));
+          const waived = await (SELF ? Bun.file(LIST).text() : fetch(process.env.CI_POLICY_EXCEPTIONS, { signal: AbortSignal.timeout(30_000) }).then((r) => r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+            .then((text) => Bun.YAML.parse(text).filter((e) => `RSI-Software/${e.repo}` === process.env.GITHUB_REPOSITORY).map((e) => ({ ...e, hits: 0 })))
+            .catch((error) => { console.log(`::warning title=ci-policy exceptions::org exception list unreadable (${error.message}); nothing waived`); return []; });
           let findings = 0, failed = false;
-          function report(rule, wf, line, message) {
-            const waiver = waived.get(rule);
+          function report(rule, wf, line, message, job) {
+            const at = wf && job && `${wf.file.split("/").pop()}/${job}`;
+            const waiver = waived.find((e) => e.rule === rule && (!e.job || e.job === at));
             const level = waiver ? "notice" : FAIL.has(rule) ? "error" : "warning";
             if (waiver) { waiver.hits++; message += ` (waived: ${waiver.issue})`; } else findings++;
             failed ||= level === "error";
-            const at = wf ? ` file=${wf.file},line=${line},` : " ";
-            console.log(`::${level}${at}title=ci-policy ${rule}::${message}`);
+            const where = wf ? ` file=${wf.file},line=${line},` : " ";
+            console.log(`::${level}${where}title=ci-policy ${rule}::${message}`);
           }
 
           // GitHub expressions, evaluated as JS against a synthetic event; unknown context is null.
@@ -172,6 +173,7 @@ jobs:
             for (const [i, l] of wf.lines.entries()) if (/(^|\s)#\s*ci-policy:\s*allow\b/.test(l))
               report("allow-comment", wf, i + 1, `a repo-local ci-policy comment waives nothing; exceptions live in RSI-Software/.github/${LIST}`);
             const pull = wf.on.pull_request !== undefined || wf.on.pull_request_target !== undefined;
+            const pathFiltered = pull && [wf.on.pull_request, wf.on.pull_request_target].every((t) => t === undefined || t?.paths || t?.["paths-ignore"]);
             const branches = wf.on.push?.branches;
             const mainPush = wf.on.push !== undefined && (!branches || [].concat(branches).some((b) => ["main", "*", "**"].includes(b)));
             // 5. main never cancels: workflow or job concurrency under a main push, or a call from one
@@ -181,20 +183,21 @@ jobs:
             const lanes = {};
             for (const [id, job] of Object.entries(wf.jobs)) {
               const line = lineOf(wf, id);
-              if (cancelsMain(job.concurrency)) report("main-cancel", wf, line, `${id}: concurrency cancels runs on a main push; deploys drop mid-run`);
+              if (cancelsMain(job.concurrency)) report("main-cancel", wf, line, `${id}: concurrency cancels runs on a main push; deploys drop mid-run`, id);
               if (job.uses) continue;
               const text = JSON.stringify(job["runs-on"] ?? "");
               const runner = labels(job);
               // 3. Lane from RSI_CI_RUNNER; a literal lane, hosted and host runners need an org exception
-              if (runner && hosted(job)) report("hosted", wf, line, `${id}: runs-on ${runner} bills hosted minutes`);
-              else if (runner?.every((l) => /^ci(-docker|-docker-heavy|-heavy|-e2e|-urgent)?$/.test(l))) report("lane", wf, line, `${id}: runs-on ${runner} hard-codes a lane; derive it from vars.RSI_CI_RUNNER`);
-              else if (runner) report("host", wf, line, `${id}: runs-on ${runner} is outside rsi-k3s`);
-              if (derived(job).some(unrouted)) report("route", wf, line, `${id}: runs-on skips its lane's overflow route; use the route-first shape: https://github.com/RSI-Software/.github/blob/main/docs/ci.md#runs-on`);
+              if (runner && hosted(job)) report("hosted", wf, line, `${id}: runs-on ${runner} bills hosted minutes`, id);
+              else if (runner?.every((l) => /^ci(-docker|-docker-heavy|-heavy|-e2e|-urgent)?$/.test(l))) report("lane", wf, line, `${id}: runs-on ${runner} hard-codes a lane; derive it from vars.RSI_CI_RUNNER`, id);
+              else if (runner) report("host", wf, line, `${id}: runs-on ${runner} is outside rsi-k3s`, id);
+              if (derived(job).some(unrouted)) report("route", wf, line, `${id}: runs-on skips its lane's overflow route; use the route-first shape: https://github.com/RSI-Software/.github/blob/main/docs/ci.md#runs-on`, id);
               // 4. timeout-minutes
-              if (job["timeout-minutes"] === undefined) report("timeout", wf, line, `${id}: no timeout-minutes; a hang holds a slot 6 h, 3 times`);
-              // 5. Draft and lower stack layers start no pod; title lint runs every layer
-              if (pull && runs(wf, id, DRAFT)) report("skip-draft-stack", wf, line, `${id}: starts a runner on draft PRs`);
-              if (pull && !readsTitle(wf) && runs(wf, id, LOWER)) report("skip-draft-stack", wf, line, `${id}: starts a runner on lower stack layers`);
+              if (job["timeout-minutes"] === undefined) report("timeout", wf, line, `${id}: no timeout-minutes; a hang holds a slot 6 h, 3 times`, id);
+              // 5. Draft and lower stack layers start no pod. Title lint runs every layer, and so does a paths-filtered
+              // workflow: GitHub filters the top layer against the layer below, so only lower layers see their change (RSI-870).
+              if (pull && runs(wf, id, DRAFT)) report("skip-draft-stack", wf, line, `${id}: starts a runner on draft PRs`, id);
+              if (pull && !readsTitle(wf) && !pathFiltered && runs(wf, id, LOWER)) report("skip-draft-stack", wf, line, `${id}: starts a runner on lower stack layers`, id);
               // An input that is one expression resolves against workflow and job env.
               const env = { ...wf.doc.env, ...job.env };
               const input = (v) => { try { return /^\$\{\{[\s\S]*\}\}$/.test(v) ? evaluate(v, { env }) ?? v : v; } catch { return v; } };
@@ -202,7 +205,7 @@ jobs:
                 const uses = step.uses ?? "", w = Object.fromEntries(Object.entries(step.with ?? {}).map(([k, v]) => [k, input(v)]));
                 // 7. Shallow checkout
                 if ((uses.startsWith("actions/checkout@") && String(w["fetch-depth"]) === "0") || /(^|\s)--unshallow(\s|$)/m.test(step.run ?? ""))
-                  report("shallow", wf, line, `${id}: fetches full history; fetch only the base`);
+                  report("shallow", wf, line, `${id}: fetches full history; fetch only the base`, id);
               }
               // 2. One job: one checkout, one install per lane
               if (steps(job).some((s) => install.test(s.run ?? ""))) (lanes[text] ??= []).push(id);
@@ -219,7 +222,7 @@ jobs:
               report("title-push", wf, lineOf(wf, "pull_request"), "PR title runs on synchronize; a push keeps the title, so list pull_request types without it");
             // 8. Title lint, never commitlint: a step that runs it, by action or command
             for (const [id, job] of Object.entries(wf.jobs)) if (steps(job).some((s) => /commitlint/i.test(s.uses ?? "") || /(^|[\s/])commitlint(\.sh)?(\s|$)/m.test(s.run ?? "")))
-              report("commitlint", wf, lineOf(wf, id), `${id}: runs commitlint; the shared PR title check replaces it`);
+              report("commitlint", wf, lineOf(wf, id), `${id}: runs commitlint; the shared PR title check replaces it`, id);
           }
 
           // 8. Title lint through the shared PR title workflow
@@ -237,15 +240,16 @@ jobs:
           for (const wf of workflows) for (const [id, job] of Object.entries(wf.jobs)) {
             const ref = /^RSI-Software\/\.github\/\.github\/workflows\/k3s-deploy\.yml@(.+)$/.exec(job.uses ?? "")?.[1];
             if (!ref) continue;
-            if (!/^[0-9a-f]{40}$/.test(ref)) { report("k3s-pin", wf, lineOf(wf, id), `${id}: k3s-deploy@${ref}; pin a reviewed full SHA`); continue; }
+            if (!/^[0-9a-f]{40}$/.test(ref)) { report("k3s-pin", wf, lineOf(wf, id), `${id}: k3s-deploy@${ref}; pin a reviewed full SHA`, id); continue; }
             const headers = process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {};
             const status = await fetch(`https://api.github.com/repos/RSI-Software/.github/compare/${K3S_MIN}...${ref}`, { headers })
               .then((r) => r.ok ? r.json() : {}).then((r) => r.status, () => undefined);
             if (!["ahead", "identical"].includes(status))
-              report("k3s-pin", wf, lineOf(wf, id), `${id}: k3s-deploy@${ref.slice(0, 7)} is ${status ?? "unverified"} against minimum ${K3S_MIN.slice(0, 7)}`);
+              report("k3s-pin", wf, lineOf(wf, id), `${id}: k3s-deploy@${ref.slice(0, 7)} is ${status ?? "unverified"} against minimum ${K3S_MIN.slice(0, 7)}`, id);
           }
-          for (const [rule, e] of waived) console.log(`::notice title=ci-policy waived ${rule}::${e.hits} finding(s) waived; ${e.reason} (${e.issue})`);
-          console.log(`ci-policy: ${findings} finding(s) in ${workflows.length} workflow(s), ${waived.size} rule(s) waived`);
+          // An entry that waives nothing is stale: it warns until it leaves the list.
+          for (const e of waived) console.log(`::${e.hits ? "notice" : "warning"} title=ci-policy waived ${e.rule}::${e.job ? `${e.job}: ` : ""}${e.hits} finding(s) waived; ${e.reason} (${e.issue})`);
+          console.log(`ci-policy: ${findings} finding(s) in ${workflows.length} workflow(s), ${waived.length} exception(s)`);
           process.exitCode = failed ? 2 : 0;
           JS
           # 2: a FAIL rule fired. Any other exit is a crash, which never fails the caller.

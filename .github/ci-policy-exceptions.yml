@@ -1,5 +1,6 @@
 # The only ci-policy exceptions: see docs/actionlint.md#exceptions.
-# Each waives one rule for one RSI-Software repository; every ci-policy run prints its waivers.
+# Each waives one rule for one RSI-Software repository, or for one `job: <workflow file>/<job id>` there;
+# every ci-policy run prints its waivers, and warns on one that waives nothing.
 
 - repo: .github
   rule: runner-var
@@ -8,21 +9,31 @@
 
 - repo: .github
   rule: lane
+  job: k3s-deploy.yml/tag
+  reason: k3s-deploy needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
+  issue: RSI-889
+
+- repo: .github
+  rule: lane
+  job: k3s-deploy.yml/release
   reason: k3s-deploy needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
   issue: RSI-889
 
 - repo: .github
   rule: host
+  job: rerun-lost-runner.yml/rerun
   reason: rerun-lost-runner must start when every rsi-k3s runner is lost
   issue: RSI-1364
 
 - repo: zmux
   rule: hosted
+  job: release.yml/publish
   reason: release publish needs gh, which the RSI runner image lacks
   issue: RSI-1382
 
 - repo: bops
   rule: host
+  job: release.yml/verify-hosted
   reason: verify-hosted smokes linux-arm64 on GitHub-hosted ubuntu-24.04-arm
   issue: RSI-1408
 
@@ -33,21 +44,37 @@
 
 - repo: bops
   rule: shallow
+  job: ci.yml/source
+  reason: temporary, until its issue fixes it
+  issue: RSI-1408
+
+- repo: bops
+  rule: shallow
+  job: release.yml/verify-and-build
   reason: temporary, until its issue fixes it
   issue: RSI-1408
 
 - repo: vone-legacy
   rule: host
+  job: deploy-staging.yml/request
   reason: deploy-staging requests run on the vone-staging host
   issue: RSI-1409
 
 - repo: vone-legacy
   rule: shallow
+  job: ci.yml/verify
+  reason: temporary, until its issue fixes it
+  issue: RSI-1409
+
+- repo: vone-legacy
+  rule: shallow
+  job: deploy-staging.yml/request
   reason: temporary, until its issue fixes it
   issue: RSI-1409
 
 - repo: vone
   rule: shallow
+  job: ci.yml/notes
   reason: temporary, until its issue fixes it
   issue: RSI-1410
 
@@ -76,11 +103,6 @@
   reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
   issue: RSI-1407
 
-- repo: t3code-hyprws
-  rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
-  issue: RSI-1407
-
 - repo: vone
   rule: stack-lint
   reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
@@ -90,3 +112,75 @@
   rule: stack-lint
   reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
   issue: RSI-1407
+
+- repo: rsi
+  rule: lane
+  job: arc-canary.yml/pod
+  reason: proves each rsi-k3s lane in turn; an overflow runner proves nothing
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: arc-canary.yml/canary
+  reason: proves a real repo check passes on the ci lane itself
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: cliproxy.yml/usage-pin
+  reason: reads zot on the cluster LAN, as k3s-deploy does
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: images.yml/build
+  reason: pushes images to zot through in-cluster BuildKit
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: pins.yml/pins
+  reason: tags pinned digests in zot, reachable only in the cluster
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: rsi-agent.yml/image
+  reason: builds on buildkitd-pr, reachable only in the cluster
+  issue: RSI-1411
+
+- repo: rsi
+  rule: lane
+  job: rsi-agent.yml/prepare
+  reason: reads the live pins and bootstrap copy on the cluster LAN
+  issue: RSI-1411
+
+- repo: rsi
+  rule: host
+  job: cluster-deploy.yml/deploy
+  reason: applies ARC lanes and their controller as cluster admin, so never runs on them
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: cliproxy-vehicle.yml/vehicle
+  reason: the vehicle clones a bundle of HEAD; a shallow bundle clones broken
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: images.yml/build
+  reason: diffs against the pushed-over commit; git describe reads tags
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: rsi-agent.yml/prepare
+  reason: reads history back to the live bot release for breaking commits
+  issue: RSI-1411
+
+- repo: rsi
+  rule: shallow
+  job: rsi-release.yml/tag
+  reason: tags each changed piece since its last tag, any depth back
+  issue: RSI-1411

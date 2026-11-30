@@ -224,6 +224,7 @@ A body-edit skip cancels a real run and its skipped check hides an earlier failu
 ```
 
 - The **top stack layer** runs for every layer
+- A **`paths`-filtered** workflow skips **drafts only**: GitHub filters each layer against the one below
 - **Push and dispatch** carry no `pull_request`, so **run**
 - **AND an existing `if:`**, in parentheses
 
