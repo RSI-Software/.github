@@ -85,6 +85,13 @@ class CiPolicy(unittest.TestCase):
             code, out = policy({**ALIGNED, "pr-title.yml": caller("PR title", "pr-title.yml", on)})
             self.assertEqual((code, re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), (0, ["title-push"]), out)
 
+    def test_written_exceptions_allow_a_literal_lane_and_runner_var(self):
+        lan = {"on": {"workflow_call": None}, "jobs": {"build": {"runs-on": "ci", "timeout-minutes": 5, "steps": [{"run": "true"}]}}}
+        workflows = {**ALIGNED, "ci.yml": "# ci-policy: allow runner-var public\n" + ALIGNED["ci.yml"],
+                     "lan.yml": "# ci-policy: allow lane needs the LAN\n" + json.dumps(lan)}
+        code, out = policy(workflows, runner="")
+        self.assertEqual((code, re.findall(r"^::\w+.*$", out, re.M)), (0, []), out)
+
     def test_lane_without_its_route_fails(self):
         route = "fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')"
         job = lambda runs_on, **extra: {"runs-on": runs_on, "timeout-minutes": 5, "steps": [{"run": "true"}], **extra}

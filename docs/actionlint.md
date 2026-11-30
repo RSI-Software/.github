@@ -59,9 +59,9 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 
 | Rule | Item | Warns when |
 | --- | --- | --- |
-| `runner-var` | 1 | `RSI_CI_RUNNER` is not `ci` |
+| `runner-var` | 1 | `RSI_CI_RUNNER` is not `ci`, no exception |
 | `one-job` | 2 | two jobs install on one lane |
-| `lane` | 3 | `runs-on` hard-codes a lane |
+| `lane` | 3 | a hard-coded lane, no exception |
 | `route` | 3 | a lane skips its overflow route |
 | `hosted` | 3 | GitHub-hosted, no exception |
 | `host` | 3 | outside rsi-k3s, no exception |
@@ -88,4 +88,4 @@ A **written exception** is a comment anywhere in the workflow file:
 # ci-policy: allow host reruns must start when every rsi-k3s runner is lost
 ```
 
-Only `hosted` and `host` take one.
+Only `hosted`, `host`, `lane`, and `runner-var` take one; `runner-var` reads every workflow file.

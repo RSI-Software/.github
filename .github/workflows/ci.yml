@@ -1,3 +1,4 @@
+# ci-policy: allow runner-var a public repository; its fork PRs never start an rsi-k3s pod
 name: CI
 
 on:

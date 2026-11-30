@@ -156,8 +156,9 @@ jobs:
           const steps = (job) => job.steps ?? [];
           const install = /\b(bun|npm|pnpm|yarn)\s+(install|ci|i)\b/;
 
-          // 1. Repo variable
-          if (process.env.RSI_CI_RUNNER !== "ci") report("runner-var", null, 0, `repository variable RSI_CI_RUNNER is "${process.env.RSI_CI_RUNNER ?? ""}", not "ci": jobs skip rsi-k3s`);
+          // 1. Repo variable, or a written exception in any workflow
+          if (process.env.RSI_CI_RUNNER !== "ci" && !workflows.some((wf) => allowed(wf, "runner-var")))
+            report("runner-var", null, 0, `repository variable RSI_CI_RUNNER is "${process.env.RSI_CI_RUNNER ?? ""}", not "ci": jobs skip rsi-k3s; or add "# ci-policy: allow runner-var <reason>"`);
 
           for (const wf of workflows) {
             const pull = wf.on.pull_request !== undefined || wf.on.pull_request_target !== undefined;
@@ -174,9 +175,9 @@ jobs:
               if (job.uses) continue;
               const text = JSON.stringify(job["runs-on"] ?? "");
               const runner = labels(job);
-              // 3. Lane from RSI_CI_RUNNER; hosted and host runners need a written exception
+              // 3. Lane from RSI_CI_RUNNER; a literal lane, hosted and host runners need a written exception
               if (runner && hosted(job)) { if (!allowed(wf, "hosted")) report("hosted", wf, line, `${id}: runs-on ${runner} bills hosted minutes; add "# ci-policy: allow hosted <reason>"`); }
-              else if (runner?.every((l) => /^ci(-docker|-docker-heavy|-heavy|-e2e|-urgent)?$/.test(l))) report("lane", wf, line, `${id}: runs-on ${runner} hard-codes a lane; derive it from vars.RSI_CI_RUNNER`);
+              else if (runner?.every((l) => /^ci(-docker|-docker-heavy|-heavy|-e2e|-urgent)?$/.test(l))) { if (!allowed(wf, "lane")) report("lane", wf, line, `${id}: runs-on ${runner} hard-codes a lane; derive it from vars.RSI_CI_RUNNER, or add "# ci-policy: allow lane <reason>"`); }
               else if (runner && !allowed(wf, "host")) report("host", wf, line, `${id}: runs-on ${runner} is outside rsi-k3s; add "# ci-policy: allow host <reason>"`);
               if (derived(job).some(unrouted)) report("route", wf, line, `${id}: runs-on skips its lane's overflow route; use the route-first shape: https://github.com/RSI-Software/.github/blob/main/docs/ci.md#runs-on`);
               // 4. timeout-minutes
