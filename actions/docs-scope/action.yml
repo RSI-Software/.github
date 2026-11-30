@@ -20,7 +20,7 @@ runs:
         DOCS: ${{ inputs.docs }}
       run: |
         code() { echo "code=true" >> "$GITHUB_OUTPUT"; echo "Scope: code"; exit 0; }
-        [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -n "${BASE//0/}" ] || code
+        [ -n "${BASE//0/}" ] || code
         git cat-file -e "$BASE^{commit}" 2>/dev/null ||
           git fetch -q --no-tags --depth=1 origin "$BASE" || code
         set -f

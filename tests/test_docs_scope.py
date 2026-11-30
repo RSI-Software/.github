@@ -15,7 +15,7 @@ def git(cwd, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def scope(files, base=None, event="pull_request", docs="docs/ *.md"):
+def scope(files, base=None, docs="docs/ *.md"):
     """Commit files on top of a base commit; return the action's `code` output."""
     with tempfile.TemporaryDirectory() as directory:
         repo = Path(directory)
@@ -32,7 +32,7 @@ def scope(files, base=None, event="pull_request", docs="docs/ *.md"):
         output.touch()
         result = subprocess.run(["bash", "-eo", "pipefail", "-c", SCRIPT], cwd=repo, capture_output=True, text=True,
                                 env={**os.environ, "BASE": sha if base is None else base, "DOCS": docs,
-                                     "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output)})
+                                     "GITHUB_OUTPUT": str(output)})
         assert result.returncode == 0, result.stderr
         return output.read_text().strip()
 
@@ -51,9 +51,9 @@ class DocsScope(unittest.TestCase):
         self.assertEqual(scope(["docs/tested.md"], docs="README.md"), "code=true")
 
     def test_unknown_scope_fails_open(self):
-        for base, event in [("", "pull_request"), ("0" * 40, "push"), ("f" * 40, "pull_request"), (None, "workflow_dispatch")]:
-            with self.subTest(base=base, event=event):
-                self.assertEqual(scope(["docs/guide.md"], base=base, event=event), "code=true")
+        for base in ["", "0" * 40, "f" * 40]:
+            with self.subTest(base=base):
+                self.assertEqual(scope(["docs/guide.md"], base=base), "code=true")
 
 
 if __name__ == "__main__":
