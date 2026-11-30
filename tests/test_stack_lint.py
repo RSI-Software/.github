@@ -1,4 +1,4 @@
-"""Execute the shared action's comparison script, without a config snapshot."""
+"""Execute the shared action's comparison script against the rules it ships."""
 import copy
 import json
 import os
@@ -12,15 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ACTION = (ROOT / "actions/stack-lint/action.yml").read_text()
 SCRIPT = ACTION.split("        script: |\n", 1)[1]
 SCRIPT = "\n".join(line[10:] for line in SCRIPT.splitlines())
-# Synthetic policy exercises behavior; no copied RSI rules live in this repo.
-CANONICAL = json.loads(Path(os.environ["RSI_STACK_CONFIG"]).read_text()) if "RSI_STACK_CONFIG" in os.environ else {
-    "rules": {
-        "no-restricted-globals": ["error", {"name": "ExampleRuntime", "message": "policy"}],
-        "no-restricted-imports": ["error", {"paths": [{"name": "example-api", "message": "policy"}],
-                                              "patterns": [{"group": ["@example/*"], "message": "policy"}]}],
-        "example/future-rule": "error",
-    }
-}
+RULES = ROOT / "actions/stack-lint/stack.oxlintrc.json"
+CANONICAL = json.loads(RULES.read_text())
 
 
 def compare(local, inherited=None):
@@ -29,16 +22,12 @@ def compare(local, inherited=None):
         (folder / "stack-lint.json").write_text(json.dumps(local))
         (folder / "base.json").write_text(json.dumps(inherited or {}))
         harness = """
-const canonical = %s;
-const github = {rest: {repos: {getContent: async (request) => {
-  if (JSON.stringify(request) !== JSON.stringify({owner: "RSI-Software", repo: "rsi", path: "stack.oxlintrc.json", ref: "main"})) throw Error("wrong source");
-  return {data: {sha: "test-source", content: Buffer.from(JSON.stringify(canonical)).toString("base64")}};
-}}}};
 const core = {info: console.log, setFailed: message => {console.error(message); process.exitCode = 1;}};
 (async () => { %s })().catch(error => {console.error(error); process.exitCode = 1;});
-""" % (json.dumps(CANONICAL), SCRIPT)
+""" % SCRIPT
         return subprocess.run(["node", "-e", harness], capture_output=True, text=True,
-                              env={**os.environ, "RUNNER_TEMP": directory, "STACK_CONFIG": str(folder / "vite.config.ts")})
+                              env={**os.environ, "RUNNER_TEMP": directory, "STACK_CONFIG": str(folder / "vite.config.ts"),
+                                   "STACK_RULES": str(RULES)})
 
 
 class StackLint(unittest.TestCase):
