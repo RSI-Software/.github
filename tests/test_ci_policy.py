@@ -134,6 +134,7 @@ class CiPolicy(unittest.TestCase):
         found = lambda out: re.findall(r"^::(\w+).*title=ci-policy ([\w-]+)::(\w*)", out, re.M)
         code, out = policy({**ALIGNED, "hosted.yml": hosted}, runner="", visibility="public")
         self.assertEqual((code, found(out)), (0, [("notice", "runner-var", "a"), ("warning", "hosted", "big"), ("warning", "hosted", "mix"), ("notice", "hosted", "a")]), out)
+        self.assertIn("a public repository; 1 job(s)", out)
         code, out = policy({**ALIGNED, "hosted.yml": hosted})
         self.assertEqual((code, found(out)), (0, [("warning", "hosted", "std"), ("warning", "hosted", "big"), ("warning", "hosted", "mix")]), out)
 

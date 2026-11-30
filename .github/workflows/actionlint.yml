@@ -185,12 +185,14 @@ jobs:
           }
           const hosted = (job) => labels(job)?.some((l) => /^(ubuntu|windows|macos)-/.test(l)) ?? false;
           // A public repository runs standard GitHub-hosted runners free; any other label, such as a larger runner, bills it anyway.
-          // labels() never reads matrix.include, so a runs-on that reads the matrix beside one is never counted free.
+          // Only a literal runs-on of GitHub's named standard labels counts; an expression or a new label still warns.
           // https://docs.github.com/en/billing/concepts/product-billing/github-actions
           // https://docs.github.com/en/actions/reference/runners/github-hosted-runners
           const PUBLIC = process.env.REPOSITORY_VISIBILITY === "public";
-          const STANDARD = /^(ubuntu-(latest|slim|\d\d\.\d\d(-arm)?)|windows-(latest|\d{4}(-vs\d{4})?|11(-vs\d{4})?-arm)|macos-(latest|\d+(-intel)?))$/;
-          const free = (job) => PUBLIC && !(job.strategy?.matrix?.include && /matrix\./.test(JSON.stringify(job["runs-on"]))) && labels(job).every((l) => STANDARD.test(l));
+          const STANDARD = new Set(["ubuntu-slim", "ubuntu-latest", "ubuntu-26.04", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-26.04-arm", "ubuntu-24.04-arm", "ubuntu-22.04-arm",
+            "windows-latest", "windows-2025", "windows-2025-vs2026", "windows-2022", "windows-11-arm", "windows-11-vs2026-arm",
+            "macos-latest", "macos-26", "macos-15", "macos-26-intel", "macos-15-intel"]);
+          const free = (job) => PUBLIC && !/\$\{\{/.test(JSON.stringify(job["runs-on"])) && labels(job).every((l) => STANDARD.has(l));
           let freeJobs = 0;
           // Each runs-on expression that derives a lane from vars.RSI_CI_*, through one matrix key.
           function derived(job) {
