@@ -1,15 +1,18 @@
 """Run actionlint.yml's real CI policy script with Bun against in-memory caller repositories."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/actionlint.yml").read_text()
-SCRIPT = "\n".join(line[10:] for line in WORKFLOW.split("<<'JS'\n", 1)[1].split("\n          JS\n", 1)[0].splitlines())
+heredoc = lambda tag: "\n".join(line[10:] for line in WORKFLOW.split(f"<<'{tag}'\n", 1)[1].split(f"\n          {tag}\n", 1)[0].splitlines())
+SCRIPT, STATE = heredoc("JS"), heredoc("STATE")
 SHARED = "RSI-Software/.github/.github/workflows/"
 EXCEPTIONS = ROOT / ".github/ci-policy-exceptions.yml"
 
@@ -48,8 +51,18 @@ RULES = {"runner-var", "one-job", "lane", "hosted", "host", "timeout", "no-edite
 PROMOTED = {"runner-var", "timeout", "no-edited"}
 
 
-def policy(workflows, runner="ci", exceptions=()):
-    with tempfile.TemporaryDirectory() as directory:
+def policy(workflows, runner="ci", exceptions=(), states=()):
+    """Run the policy; states maps file to API state, and None serves an API error."""
+    class Api(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"workflows": [{"path": f".github/workflows/{f}", "state": s} for f, s in dict(states or {}).items()]}).encode()
+            self.send_response(200 if states is not None else 500)
+            self.end_headers()
+            self.wfile.write(body)
+        log_message = lambda *_: None
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with server, tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / ".github/workflows").mkdir(parents=True)
         for name, body in workflows.items():
@@ -60,10 +73,14 @@ def policy(workflows, runner="ci", exceptions=()):
         script = root / "ci-policy.js"
         script.write_text(SCRIPT)
         (root / "exceptions.yml").write_text(json.dumps(list(exceptions)))
+        (root / "state.js").write_text(STATE)
         env = {"PATH": os.environ["PATH"], "RSI_CI_RUNNER": runner, "GITHUB_REPOSITORY": "RSI-Software/example",
-               "CI_POLICY_EXCEPTIONS": (root / "exceptions.yml").as_uri()}
+               "CI_POLICY_EXCEPTIONS": (root / "exceptions.yml").as_uri(), "RUNNER_TEMP": directory,
+               "GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}"}
+        state = subprocess.run(["bun", str(root / "state.js"), str(root / "disabled-workflows")], cwd=root, env=env, capture_output=True, text=True)
         run = subprocess.run(["bun", str(script)], cwd=root, env=env, capture_output=True, text=True)
-        return run.returncode, run.stdout + run.stderr
+        server.shutdown()
+        return run.returncode, state.stdout + state.stderr + run.stdout + run.stderr
 
 
 class CiPolicy(unittest.TestCase):
@@ -116,6 +133,17 @@ class CiPolicy(unittest.TestCase):
             self.assertTrue(e["reason"].strip(), e)
             pairs.append((e["repo"], e["rule"], e.get("job")))
         self.assertEqual(len(pairs), len(set(pairs)), pairs)
+
+    def test_disabled_workflows_skip_until_enabled_and_an_unread_state_checks_all(self):
+        bare = {"on": {"push": None}, "jobs": {"build": {"runs-on": "${{ vars.RSI_CI_RUNNER }}", "steps": [{"run": "true"}]}}}
+        workflows = {**ALIGNED, "upstream.yml": bare, "fork.yml": bare}
+        timeouts = lambda out: re.findall(r"^::error file=\.github/workflows/([\w.]+),.*title=ci-policy timeout::", out, re.M)
+        for states, checked, notice in (({"upstream.yml": "disabled_manually", "fork.yml": "active"}, ["fork.yml"], "upstream.yml,title=workflow skipped::disabled_manually"),
+                                        ({"upstream.yml": "active", "fork.yml": "active"}, ["fork.yml", "upstream.yml"], None),
+                                        (None, ["fork.yml", "upstream.yml"], "title=workflow state::unreadable (HTTP 500)")):
+            code, out = policy(workflows, states=states)
+            self.assertEqual((code, timeouts(out)), (2, checked), out)
+            if notice: self.assertIn(notice, out)
 
     def test_lane_without_its_route_fails(self):
         route = "fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')"

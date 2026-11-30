@@ -43,18 +43,46 @@ jobs:
           tar -xzf "$a" -C bin actionlint
           tar -xzf "$s" -C bin --strip-components 1 "shellcheck-v${SHELLCHECK}/shellcheck"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Lint workflows
-        env:
-          # SC2016 flags every intentionally single-quoted jq, awk or node script.
-          SHELLCHECK_OPTS: --exclude=SC2016
-        run: actionlint -color
       # The runner image bakes this Bun, so setup-bun downloads nothing; Bun parses YAML.
-      # A failed setup only leaves the policy unchecked: the next step warns.
+      # A failed setup only leaves the policy unchecked: the policy step warns.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: ${{ !cancelled() }}
         continue-on-error: true
         with:
           bun-version: 1.4.4
+      # Lint and policy skip workflows the repository disabled (RSI-1441). An unread state checks every workflow.
+      - name: Find disabled workflows
+        if: ${{ !cancelled() }}
+        # Outside the checkout, so no caller bunfig.toml can preload code into the lookup.
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/workflow-state.js" <<'STATE'
+          const api = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows?per_page=100`;
+          const get = (headers) => fetch(api, { headers, signal: AbortSignal.timeout(30_000) }).then((r) => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)));
+          try {
+            // The job grants contents: read, not actions: read; a public repository's list needs no token, a private one stays unread.
+            const token = process.env.GITHUB_TOKEN;
+            const { workflows } = await (token ? get({ authorization: `Bearer ${token}` }).catch(() => get({})) : get({}));
+            const off = workflows.filter((w) => w.state.startsWith("disabled"));
+            for (const w of off) console.log(`::notice file=${w.path},title=workflow skipped::${w.state}: actionlint and ci-policy skip it`);
+            await Bun.write(process.argv[2], off.map((w) => `${w.path}\n`).join(""));
+          } catch (error) { console.log(`::notice title=workflow state::unreadable (${error.message}); checking every workflow`); }
+          STATE
+          bun "$RUNNER_TEMP/workflow-state.js" "$RUNNER_TEMP/disabled-workflows" || echo "::notice title=workflow state::lookup crashed; checking every workflow"
+      - name: Lint workflows
+        env:
+          # SC2016 flags every intentionally single-quoted jq, awk or node script.
+          SHELLCHECK_OPTS: --exclude=SC2016
+        run: |
+          skip="$RUNNER_TEMP/disabled-workflows"
+          if [ -s "$skip" ]; then
+            mapfile -t files < <(find .github/workflows -maxdepth 1 \( -name '*.yml' -o -name '*.yaml' \) | sort | grep -vxFf "$skip")
+            [ "${#files[@]}" -eq 0 ] || actionlint -color "${files[@]}"
+          else
+            actionlint -color
+          fi
       # One rule per docs/ci.md checklist item. Each warns until every caller passes it, then joins FAIL.
       - name: Check CI policy
         if: ${{ !cancelled() }}
@@ -125,7 +153,10 @@ jobs:
           const MAIN = { vars, github: { event_name: "push", ref: "refs/heads/main", ref_name: "main", event: {} } };
 
           const dir = ".github/workflows";
-          const workflows = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((f) => /\.ya?ml$/.test(f)).sort().flatMap((name) => {
+          // The previous step lists workflows the repository disabled; they never run, so nothing checks them.
+          const skip = `${process.env.RUNNER_TEMP}/disabled-workflows`;
+          const disabled = new Set(fs.existsSync(skip) ? fs.readFileSync(skip, "utf8").split("\n") : []);
+          const workflows = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((f) => /\.ya?ml$/.test(f) && !disabled.has(`${dir}/${f}`)).sort().flatMap((name) => {
             const file = `${dir}/${name}`, text = fs.readFileSync(file, "utf8");
             try {
               const doc = Bun.YAML.parse(text) ?? {};
@@ -254,6 +285,6 @@ jobs:
           JS
           # 2: a FAIL rule fired. Any other exit is a crash, which never fails the caller.
           status=0
-          bun "$RUNNER_TEMP/ci-policy.js" || status=$?
+          bun --config=/dev/null "$RUNNER_TEMP/ci-policy.js" || status=$?
           [ "$status" -ne 2 ] || exit 2
           [ "$status" -eq 0 ] || echo "::warning title=ci-policy::the policy check crashed (exit $status); rules unchecked"
