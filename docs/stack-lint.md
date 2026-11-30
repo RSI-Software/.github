@@ -10,7 +10,7 @@ Run it inside the existing checks job, **after checkout and `bun install`**:
 - uses: RSI-Software/.github/actions/stack-lint@main
 ```
 
-It needs **no token or secret**; this repository is public.
+It needs **no caller token or secret**; this repository is public.
 
 **Bun loads a static `vite.config.ts`** by default; `config:` selects another Vite+ or Oxlint JSON config.
 Inline and relative JSON `extends` are resolved in order, then root rules override them.
