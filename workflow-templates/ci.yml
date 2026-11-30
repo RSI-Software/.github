@@ -7,7 +7,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-    paths-ignore: [docs/**, '*.md']
   workflow_dispatch:
     inputs:
       runner:
@@ -34,17 +33,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      # The whole change: a stack from its base, a PR from its base, a push from
-      # its previous head. A missing base or a git error runs everything.
+      # code=true runs everything; docs-only changes skip to the always-on checks.
       - id: scope
-        env:
-          BASE: ${{ github.event.pull_request.stack.base.sha || github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          code() { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -n "${BASE//0/}" ] || code
-          git cat-file -e "$BASE^{commit}" 2>/dev/null ||
-            git fetch -q --no-tags --depth=1 origin "$BASE" || code
-          git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude)docs/' ':(exclude)*.md' || code
+        uses: RSI-Software/.github/actions/docs-scope@main
       # Always-on checks here, such as the secret scan.
       # setup-bun reads packageManager; the runner image bakes that Bun, so it downloads nothing.
       - if: steps.scope.outputs.code

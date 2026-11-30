@@ -142,7 +142,6 @@ Skip work a change cannot affect, but keep one check that succeeds.
 | PR title or body edit | no `edited` in CI types | none |
 | Docs only, one job | step `if:` on scope | one, no toolchain |
 | Docs only, several jobs | gate job, job `if:` on scope | gate only |
-| Docs only, `main` push | `push.paths-ignore` | none |
 
 - A **false or filtered job `if:`** starts **no pod**
 - A **false step `if:`** still **starts the pod**
@@ -233,7 +232,8 @@ A body-edit skip cancels a real run and its skipped check hides an earlier failu
 
 ### Docs-only scope
 
-One step in the always-on job decides; `code=true` means run everything.
+[`actions/docs-scope`](../actions/docs-scope/action.yml) decides, as a step in the always-on job.
+Its `code` output is `true` for code, empty for docs only.
 
 ```yaml
   verify:
@@ -244,17 +244,8 @@ One step in the always-on job decides; `code=true` means run everything.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2
-      # The whole change: a stack from its base, a PR from its base, a push from
-      # its previous head. A missing base or a git error runs everything.
       - id: scope
-        env:
-          BASE: ${{ github.event.pull_request.stack.base.sha || github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          code() { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -n "${BASE//0/}" ] || code
-          git cat-file -e "$BASE^{commit}" 2>/dev/null ||
-            git fetch -q --no-tags --depth=1 origin "$BASE" || code
-          git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude)docs/' ':(exclude)*.md' || code
+        uses: RSI-Software/.github/actions/docs-scope@main
       # Always-on checks here, such as the secret scan.
       - if: steps.scope.outputs.code
         run: bun install --frozen-lockfile
@@ -268,19 +259,13 @@ A job on another lane skips without a pod:
     if: needs.verify.outputs.code == 'true'
 ```
 
-- **Tested docs are code**; narrow the exclude
+- **`docs`** input: pathspecs; default `docs/ *.md`
+- **Tested docs are code**; narrow `docs`
 - **Shipped prompts** are **code** too
+- A **missing base or git error** runs all
 - A **moved base over-includes**; it fails open
-
-### `main` push
-
-```yaml
-  push:
-    branches: [main]
-    paths-ignore: [docs/**, '*.md']
-```
-
-Keep it in step with the scope excludes.
+- A **`main` push** scopes from its previous head
+- **PR bots**, such as doccare, still run
 
 ### `runs-on`
 

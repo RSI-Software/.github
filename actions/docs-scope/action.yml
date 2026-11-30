@@ -1,0 +1,30 @@
+name: Docs-only scope
+description: Decide whether a change touches code; code=true runs everything, empty means docs only
+inputs:
+  docs:
+    description: Docs paths as git pathspecs, space separated; a change only inside them skips code
+    default: docs/ *.md
+outputs:
+  code:
+    description: "'true' when the change touches code, or the scope is unknown; empty when docs only"
+    value: ${{ steps.scope.outputs.code }}
+runs:
+  using: composite
+  steps:
+    # The whole change: a stack from its base, a PR from its base, a push from
+    # its previous head. A missing base or a git error runs everything.
+    - id: scope
+      shell: bash
+      env:
+        BASE: ${{ github.event.pull_request.stack.base.sha || github.event.pull_request.base.sha || github.event.before }}
+        DOCS: ${{ inputs.docs }}
+      run: |
+        code() { echo "code=true" >> "$GITHUB_OUTPUT"; echo "Scope: code"; exit 0; }
+        [ -n "${BASE//0/}" ] || code
+        git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+          git fetch -q --no-tags --depth=1 origin "$BASE" || code
+        set -f
+        excludes=()
+        for path in $DOCS; do excludes+=(":(exclude)$path"); done
+        git diff --quiet --no-renames "$BASE" HEAD -- . "${excludes[@]}" || code
+        echo "Scope: docs only; code steps skip"
