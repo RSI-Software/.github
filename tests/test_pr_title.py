@@ -19,8 +19,8 @@ const core = {
 """
 
 
-def lint(title, number=12, scopes=""):
-    env = {"TITLE": title, "NUMBER": str(number), "SCOPES": scopes, "PATH": os.environ["PATH"]}
+def lint(title, scopes=""):
+    env = {"TITLE": title, "SCOPES": scopes, "PATH": os.environ["PATH"]}
     run = subprocess.run(["node", "-e", HARNESS % SCRIPT], env=env, capture_output=True, text=True)
     return run.returncode, run.stdout.strip()
 
@@ -52,12 +52,11 @@ class PrTitle(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(reason, out)
 
-    def test_header_counts_the_pr_number(self):
-        title = "fix: " + "x" * 61  # 66 characters
-        self.assertEqual(lint(title, number=1)[0], 0)  # 66 + " (#1)" = 71
-        code, out = lint(title, number=1234)  # 66 + " (#1234)" = 74
+    def test_length_counts_the_title_alone(self):
+        self.assertEqual(lint("fix: " + "x" * 75)[0], 0)  # 80
+        code, out = lint("fix: " + "x" * 76)  # 81
         self.assertEqual(code, 1)
-        self.assertIn("is 74 characters", out)
+        self.assertIn("is 81 characters; the limit is 80", out)
 
     def test_title_arrives_through_env(self):
         self.assertIn("TITLE: ${{ github.event.pull_request.title }}", WORKFLOW)
