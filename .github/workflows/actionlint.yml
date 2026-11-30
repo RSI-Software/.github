@@ -51,6 +51,8 @@ jobs:
           bun-version: 1.4.4
       # Lint and policy skip workflows the repository disabled (RSI-1441). An unread state checks every workflow.
       - name: Find disabled workflows
+        # Outside the checkout, so no caller bunfig.toml can preload code into the lookup.
+        working-directory: ${{ runner.temp }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -74,7 +76,7 @@ jobs:
         run: |
           skip="$RUNNER_TEMP/disabled-workflows"
           if [ -s "$skip" ]; then
-            mapfile -t files < <(find .github/workflows -maxdepth 1 -name '*.y*ml' | sort | grep -vxFf "$skip")
+            mapfile -t files < <(find .github/workflows -maxdepth 1 \( -name '*.yml' -o -name '*.yaml' \) | sort | grep -vxFf "$skip")
             [ "${#files[@]}" -eq 0 ] || actionlint -color "${files[@]}"
           else
             actionlint -color
