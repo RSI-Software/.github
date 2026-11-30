@@ -74,7 +74,8 @@ class CiPolicy(unittest.TestCase):
         self.assertEqual((code, re.findall(r"^::\w+.*$", out, re.M)), (0, []), out)
 
     def test_each_rule_warns_on_drift_and_never_fails(self):
-        code, out = policy(DRIFTED, runner="")
+        # actionlint.yml quotes each written exception in its hints; quotes never waive a rule.
+        code, out = policy({**DRIFTED, "actionlint.yml": WORKFLOW}, runner="")
         self.assertEqual(code, 0, out)
         self.assertNotIn("::error", out)
         self.assertEqual(set(re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), RULES, out)

@@ -126,7 +126,8 @@ jobs:
           });
           const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           const lineOf = (wf, key) => wf.lines.findIndex((l) => new RegExp(`^\\s+["']?${escape(key)}["']?:\\s*(#.*)?$`).test(l)) + 1 || 1;
-          const allowed = (wf, rule) => new RegExp(`#\\s*ci-policy:\\s*allow\\s+${rule}\\s+\\S`).test(wf.text);
+          // A comment, never this script's quoted hint: "# ci-policy: allow <rule> <reason>".
+          const allowed = (wf, rule) => new RegExp(`(^|\\s)#\\s*ci-policy:\\s*allow\\s+${rule}\\s+\\S`).test(wf.text);
           const shared = (uses, name) => new RegExp(`^(RSI-Software/\\.github/|\\./)\\.github/workflows/${escape(name)}(@|$)`).test(uses ?? "");
           const calls = (name) => workflows.some((wf) => Object.values(wf.jobs).some((job) => shared(job.uses, name))
             || (SELF && wf.file === `${dir}/${name}` && (wf.on.pull_request !== undefined || wf.on.push !== undefined)));
