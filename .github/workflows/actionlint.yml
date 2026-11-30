@@ -173,8 +173,8 @@ jobs:
           // A title or body read, in the parsed values (no YAML comments): an expression in braces, which GitHub fills even in a
           // shell comment, else an expression or one PR fetched for its body outside a shell comment.
           const strings = (v) => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
-          const readsTitleOrBody = (wf) => strings(wf.doc).some((s) => /\$\{\{[^}]*(pull_request|changes)\.(title|body)\b/.test(s)
-            || s.split("\n").some((l) => /(pull_request|changes)\.(title|body)\b|\/pulls\/[^\s/]+\s.*\.body\b/.test(l.replace(/(^|[\s;])#.*$/, ""))))
+          const readsTitleOrBody = (wf) => strings(wf.doc).some((s) => /\$\{\{(?:[^}]|\}(?!\}))*(pull_request|changes)\.(title|body)\b/.test(s)
+            || s.split("\n").some((l) => /(pull_request|changes)\.(title|body)\b|\/pulls\/[^\s/]+\s.*\.body\b/.test(l.replace(/(^|[\s;&|()])#.*$/, ""))))
             || Object.values(wf.jobs).some((job) => shared(job.uses, "pr-title.yml"));
           // runs-on labels, through one matrix key; a vars.RSI_CI_* lane resolves to rsi-k3s.
           function labels(job) {

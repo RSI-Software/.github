@@ -121,8 +121,8 @@ class CiPolicy(unittest.TestCase):
         for read, flagged in (('echo "${{ github.event.pull_request.body }}"', False),
                               ('gh api "repos/x/pulls/${N}" --jq .body > body.md', False),
                               ('gh api "repos/x/pulls/${N}/comments" --jq ".[].body"', True),
-                              ('echo "PR #1 ${{ github.event.pull_request.body }}"', False),
-                              ("true;# pull_request.body", True), ("true", True)):
+                              ("echo \"PR #1 ${{ format('#{0}', github.event.pull_request.body) }}\"", False),
+                              ("true;# pull_request.body", True), ("true&&# pull_request.body", True), ("true", True)):
             out = policy({**ALIGNED, "body.yml": body(read)})[1]
             self.assertEqual("ci-policy no-edited" in out, flagged, out)
 
