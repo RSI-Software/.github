@@ -103,7 +103,6 @@ Each entry **waives one rule** for **one repository**:
 ```
 
 - Needs **`repo`, `rule`, `reason`, `issue`**
-- [CODEOWNERS](../.github/CODEOWNERS) asks a **human to review** each change
 - A waived finding prints as a **notice**, never fails
 - Each run prints **one notice per waived rule**
 - A repo's own comment **waives nothing**: `allow-comment`

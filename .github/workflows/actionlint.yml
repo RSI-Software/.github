@@ -71,7 +71,7 @@ jobs:
           const SELF = process.env.GITHUB_REPOSITORY === "RSI-Software/.github";
           // The org exception list waives a rule for one repo; a waived finding is a notice and never fails.
           const LIST = ".github/ci-policy-exceptions.yml";
-          const waived = new Map(await (SELF ? Bun.file(LIST).text() : fetch(process.env.CI_POLICY_EXCEPTIONS).then((r) => r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+          const waived = new Map(await (SELF ? Bun.file(LIST).text() : fetch(process.env.CI_POLICY_EXCEPTIONS, { signal: AbortSignal.timeout(30_000) }).then((r) => r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
             .then((text) => Bun.YAML.parse(text).filter((e) => `RSI-Software/${e.repo}` === process.env.GITHUB_REPOSITORY).map((e) => [e.rule, { ...e, hits: 0 }]))
             .catch((error) => { console.log(`::warning title=ci-policy exceptions::org exception list unreadable (${error.message}); nothing waived`); return []; }));
           let findings = 0, failed = false;

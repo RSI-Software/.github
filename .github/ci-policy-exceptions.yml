@@ -1,5 +1,5 @@
 # The only ci-policy exceptions: see docs/actionlint.md#exceptions.
-# Each waives one rule for one RSI-Software repository; a human code owner reviews every change.
+# Each waives one rule for one RSI-Software repository; every ci-policy run prints its waivers.
 
 - repo: .github
   rule: runner-var
