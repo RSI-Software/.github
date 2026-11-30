@@ -108,6 +108,7 @@ class CiPolicy(unittest.TestCase):
         pairs = []
         for e in json.loads(entries):
             self.assertIn(set(e) - {"job"}, [{"repo", "rule", "reason", "issue"}], e)
+            if "job" in e: self.assertRegex(e["job"], r"^[\w.-]+\.ya?ml/[\w-]+$", e)
             self.assertIn(e["rule"], set(re.findall(r'report\("([\w-]+)"', SCRIPT)), e)
             self.assertRegex(e["issue"], r"^(RSI|VONE|FIX)-\d+$", e)
             self.assertTrue(e["reason"].strip(), e)
