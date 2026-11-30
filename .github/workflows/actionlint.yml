@@ -46,11 +46,13 @@ jobs:
       # The runner image bakes this Bun, so setup-bun downloads nothing; Bun parses YAML.
       # A failed setup only leaves the policy unchecked: the policy step warns.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: ${{ !cancelled() }}
         continue-on-error: true
         with:
           bun-version: 1.4.4
       # Lint and policy skip workflows the repository disabled (RSI-1441). An unread state checks every workflow.
       - name: Find disabled workflows
+        if: ${{ !cancelled() }}
         # Outside the checkout, so no caller bunfig.toml can preload code into the lookup.
         working-directory: ${{ runner.temp }}
         env:
@@ -283,6 +285,6 @@ jobs:
           JS
           # 2: a FAIL rule fired. Any other exit is a crash, which never fails the caller.
           status=0
-          bun "$RUNNER_TEMP/ci-policy.js" || status=$?
+          bun --config=/dev/null "$RUNNER_TEMP/ci-policy.js" || status=$?
           [ "$status" -ne 2 ] || exit 2
           [ "$status" -eq 0 ] || echo "::warning title=ci-policy::the policy check crashed (exit $status); rules unchecked"
