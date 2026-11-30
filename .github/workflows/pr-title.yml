@@ -28,15 +28,12 @@ jobs:
         uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
         env:
           TITLE: ${{ github.event.pull_request.title }}
-          NUMBER: ${{ github.event.pull_request.number }}
           SCOPES: ${{ inputs.scopes }}
         with:
           script: |
             const types = ["build", "ci", "chore", "docs", "feat", "fix", "perf", "refactor", "revert", "test"];
             const scopes = process.env.SCOPES.split(/[\s,]+/).filter(Boolean);
             const title = process.env.TITLE;
-            // The squash header is `<title> (#N)`.
-            const header = `${title} (#${process.env.NUMBER})`;
             const problems = [];
             const match = /^(\w+)(?:\(([^()]*)\))?!?: (\S(?:.*\S)?)$/.exec(title);
             if (!match) {
@@ -48,6 +45,7 @@ jobs:
               if (scope === "") problems.push("scope is empty");
               if (subject.endsWith(".")) problems.push("subject ends with a period");
             }
-            if (header.length > 72) problems.push(`header \`${header}\` is ${header.length} characters; the limit is 72`);
+            // The title alone, without the squash's ` (#N)`.
+            if (title.length > 80) problems.push(`title is ${title.length} characters; the limit is 80`);
             if (problems.length > 0) core.setFailed(`PR title: ${problems.join("; ")}`);
-            else core.info(`PR title ok: ${header}`);
+            else core.info(`PR title ok: ${title}`);

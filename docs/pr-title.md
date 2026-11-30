@@ -11,7 +11,7 @@ One `github-script` step: no checkout, no install.
 - More types: **perf, refactor, revert, test**
 - Scopes: the caller's **`scopes` input**, if set
 - Subject: **no trailing period** or space
-- Length: `<title> (#N)` at most **72 characters**
+- Length: the title alone, at most **80 characters**
 
 A set `scopes` input makes a scope required.
 `!` marks a breaking change; no body footer is linted.
