@@ -18,7 +18,8 @@ The pins live in [`actionlint.yml`](../.github/workflows/actionlint.yml).
 Each repository calls it from its own file, never a job in `ci.yml`.
 
 - Lives at **`.github/workflows/actionlint.yml`**
-- Triggers on **workflow file changes** only
+- Triggers on **workflow file changes**
+- Runs **weekly**, so **new rules** reach it unedited
 - **`ready_for_review`** runs a draft-skipped lint
 - **Never** a **required check**
 - Pushes on the **default branch**
@@ -32,6 +33,8 @@ on:
   push:
     branches: [main]
     paths: [.github/workflows/**, .github/actionlint.yaml]
+  schedule:
+    - cron: "17 19 * * 0" # Monday morning, NZ time
 permissions: {}
 jobs:
   actionlint:
@@ -54,10 +57,10 @@ self-hosted-runner:
 
 ## Policy
 
-After the lint, a Bun script **warns on drift** from the [CI checklist](ci.md#checklist).
+After the lint, a Bun script **checks drift** from the [CI checklist](ci.md#checklist).
 It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** under a draft PR, a lower stack layer, and a `main` push.
 
-| Rule | Item | Warns when |
+| Rule | Item | Flags when |
 | --- | --- | --- |
 | `runner-var` | 1 | `RSI_CI_RUNNER` is not `ci`, no exception |
 | `one-job` | 2 | two jobs install on one lane |
@@ -77,9 +80,13 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 | `stack-lint` | 10 | lint config, no stack-lint step |
 | `k3s-pin` | | k3s-deploy below the minimum SHA |
 
+A rule **warns** until **every caller passes it**, then **joins `FAIL`**.
+
 - **Fails** only on a rule in `FAIL`
+- `k3s-pin` **never fails**: it reads the GitHub API
 - **A crash** never fails a caller
 - The **script** holds **`FAIL`** and the k3s pin floor
+- A **red weekly run** alerts like a red `main` deploy
 
 A **written exception** is a comment anywhere in the workflow file:
 
