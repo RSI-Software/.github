@@ -25,12 +25,6 @@
   reason: rerun-lost-runner must start when every rsi-k3s runner is lost
   issue: RSI-1364
 
-- repo: zmux
-  rule: hosted
-  job: release.yml/publish
-  reason: release publish needs gh, which the RSI runner image lacks
-  issue: RSI-1382
-
 - repo: bops
   rule: host
   job: release.yml/verify-hosted
@@ -38,79 +32,14 @@
   issue: RSI-1408
 
 - repo: bops
-  rule: one-job
-  reason: temporary, until its issue fixes it
-  issue: RSI-1408
-
-- repo: bops
-  rule: shallow
-  job: ci.yml/source
-  reason: temporary, until its issue fixes it
-  issue: RSI-1408
-
-- repo: bops
   rule: shallow
   job: release.yml/verify-and-build
-  reason: temporary, until its issue fixes it
-  issue: RSI-1408
-
-- repo: vone-legacy
-  rule: host
-  job: deploy-staging.yml/request
-  reason: deploy-staging requests run on the vone-staging host
-  issue: RSI-1409
-
-- repo: vone-legacy
-  rule: shallow
-  job: ci.yml/verify
-  reason: temporary, until its issue fixes it
-  issue: RSI-1409
-
-- repo: vone-legacy
-  rule: shallow
-  job: deploy-staging.yml/request
-  reason: temporary, until its issue fixes it
-  issue: RSI-1409
-
-- repo: vone
-  rule: shallow
-  job: ci.yml/notes
-  reason: temporary, until its issue fixes it
-  issue: RSI-1410
-
-- repo: bops
-  rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
-  issue: RSI-1407
-
-- repo: donjor-net
-  rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
-  issue: RSI-1407
-
-- repo: donjor-skills
-  rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
-  issue: RSI-1407
-
-- repo: promptletariat
-  rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
-  issue: RSI-1407
-
-- repo: quarry
-  rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
-  issue: RSI-1407
-
-- repo: vone
-  rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
-  issue: RSI-1407
+  reason: judges public surfaces against the previous release tag, found by git describe
+  issue: RSI-1421
 
 - repo: vone-perf-lab
   rule: stack-lint
-  reason: no RSI_STACK_READ_TOKEN; rsi lint rules not adopted
+  reason: vite.config.ts is a plain Vite function config; oxlint runs on its defaults, so no stack rules to check
   issue: RSI-1407
 
 - repo: rsi
