@@ -1,9 +1,6 @@
 name: Stack lint drift
-description: Check the caller's stack lint against RSI's authoritative rules
+description: Check the caller's stack lint against RSI's stack rules in this action
 inputs:
-  token:
-    description: Token with contents read access to the private RSI-Software/rsi repository
-    required: true
   config:
     description: Static Vite+ or Oxlint config, relative to the caller checkout
     default: vite.config.ts
@@ -25,15 +22,12 @@ runs:
       uses: actions/github-script@d746ffe35508b1917358783b479e04febd2b8f71 # v9.0.0
       env:
         STACK_CONFIG: ${{ inputs.config }}
+        STACK_RULES: ${{ github.action_path }}/stack.oxlintrc.json
       with:
-        github-token: ${{ inputs.token }}
         script: |
           const fs = require("node:fs");
           const path = require("node:path");
-          const response = await github.rest.repos.getContent({
-            owner: "RSI-Software", repo: "rsi", path: "stack.oxlintrc.json", ref: "main",
-          });
-          const canonical = JSON.parse(Buffer.from(response.data.content, "base64").toString());
+          const canonical = JSON.parse(fs.readFileSync(process.env.STACK_RULES, "utf8"));
           const local = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "stack-lint.json"), "utf8"));
           function rules(config, directory) {
             const inherited = (config.extends ?? []).map(base => {
@@ -77,6 +71,5 @@ runs:
             if (severity(actual[0]) !== severity(wanted[0]) || !includes(actualOptions, wantedOptions) ||
                 (!restrictions && !includes(wantedOptions, actualOptions))) drift.push(name);
           }
-          core.info(`Authoritative stack: RSI-Software/rsi@main stack.oxlintrc.json (${response.data.sha})`);
-          if (drift.length) core.setFailed(`Stack lint drift: ${drift.join(", ")}. Align ${process.env.STACK_CONFIG} with RSI's stack.oxlintrc.json.`);
+          if (drift.length) core.setFailed(`Stack lint drift: ${drift.join(", ")}. Align ${process.env.STACK_CONFIG} with RSI-Software/.github actions/stack-lint/stack.oxlintrc.json.`);
           else core.info(`Stack lint aligned: ${Object.keys(expectedRules).length} rules`);

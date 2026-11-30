@@ -1,0 +1,50 @@
+{
+  "plugins": ["eslint", "import"],
+  "overrides": [
+    {
+      "files": ["**/*"],
+      "plugins": ["typescript", "unicorn", "oxc", "import", "react", "jsx-a11y", "jest", "vitest"],
+      "rules": { "jest/valid-expect": ["error", { "maxArgs": 2 }] }
+    }
+  ],
+  "rules": {
+    "import/no-cycle": "error",
+    "no-restricted-globals": ["error", { "name": "Bun", "message": "Off the app stack: use Node APIs (docs/app-stack.md)." }],
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          { "name": "bun", "message": "Off the app stack: use Node APIs (docs/app-stack.md)." },
+          { "name": "bun:sqlite", "message": "Off the app stack: use Quarry Postgres (docs/app-stack.md)." },
+          { "name": "bun:test", "message": "Off the app stack: use vp test (docs/app-stack.md)." },
+          { "name": "@base-ui/react", "message": "Off the app stack: use UI SDK, through @rsi/ui (docs/app-stack.md)." },
+          { "name": "radix-ui", "message": "Off the app stack: use UI SDK, through @rsi/ui (docs/app-stack.md)." }
+        ],
+        "patterns": [
+          { "group": ["@base-ui/react/*"], "message": "Off the app stack: use UI SDK, through @rsi/ui (docs/app-stack.md)." },
+          { "group": ["@radix-ui/*"], "message": "Off the app stack: use UI SDK, through @rsi/ui (docs/app-stack.md)." },
+          {
+            "group": [
+              "react-icons",
+              "react-icons/**",
+              "react-feather",
+              "@heroicons/**",
+              "@tabler/icons*",
+              "@tabler/icons*/**",
+              "@phosphor-icons/**",
+              "@iconify/**",
+              "@fortawesome/**",
+              "@remixicon/**",
+              "@hugeicons/**",
+              "@mui/icons-material",
+              "@mui/icons-material/**",
+              "@ant-design/icons",
+              "@ant-design/icons/**"
+            ],
+            "message": "Off the app stack: use lucide-react (docs/app-stack.md)."
+          }
+        ]
+      }
+    ]
+  }
+}
