@@ -15,3 +15,5 @@ See [k3s deploy](docs/k3s-deploy.md) for the shared app release workflow.
 See [CI](docs/ci.md) for workflow setup and the starter `ci.yml`: lanes, skips, memory, disk, and footguns.
 
 See [Stack lint drift](docs/stack-lint.md) for the shared RSI lint check.
+
+See [Docs-only scope](docs/ci.md#docs-only-scope) for the shared docs-only skip action.
