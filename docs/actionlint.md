@@ -87,6 +87,7 @@ A rule **warns** until **every caller passes it**, then **joins `FAIL`**.
 - `actionlint` **never fails**: a caller can't lack itself
 - **A crash** never fails a caller
 - The **script** holds **`FAIL`** and the k3s pin floor
+- A **red weekly run** alerts like a red `main` deploy
 
 A **written exception** is a comment anywhere in the workflow file:
 
