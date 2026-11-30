@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/actionlint.yml").read_text()
 SCRIPT = "\n".join(line[10:] for line in WORKFLOW.split("<<'JS'\n", 1)[1].split("\n          JS\n", 1)[0].splitlines())
 SHARED = "RSI-Software/.github/.github/workflows/"
+EXCEPTIONS = ROOT / ".github/ci-policy-exceptions.yml"
 
 
 def caller(name, reusable, on=None):
@@ -22,9 +23,6 @@ ALIGNED = {
     "ci.yml": (ROOT / "workflow-templates/ci.yml").read_text(),
     "pr-title.yml": caller("PR title", "pr-title.yml", {"pull_request": {"types": ["opened", "edited"]}}),
     "actionlint.yml": caller("actionlint", "actionlint.yml"),
-    "hosted.yml": "# ci-policy: allow hosted needs macOS\n" + json.dumps(
-        {"on": {"schedule": [{"cron": "0 0 * * *"}]},
-         "jobs": {"mac": {"runs-on": "macos-15", "timeout-minutes": 5, "steps": [{"run": "true"}]}}}),
 }
 
 DRIFTED = {
@@ -50,7 +48,7 @@ RULES = {"runner-var", "one-job", "lane", "hosted", "host", "timeout", "no-edite
 PROMOTED = {"runner-var", "timeout", "no-edited"}
 
 
-def policy(workflows, runner="ci"):
+def policy(workflows, runner="ci", exceptions=()):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / ".github/workflows").mkdir(parents=True)
@@ -59,7 +57,9 @@ def policy(workflows, runner="ci"):
         (root / "vite.config.ts").write_text("export default {}\n")
         script = root / "ci-policy.js"
         script.write_text(SCRIPT)
-        env = {"PATH": os.environ["PATH"], "RSI_CI_RUNNER": runner, "GITHUB_REPOSITORY": "RSI-Software/example"}
+        (root / "exceptions.yml").write_text(json.dumps(list(exceptions)))
+        env = {"PATH": os.environ["PATH"], "RSI_CI_RUNNER": runner, "GITHUB_REPOSITORY": "RSI-Software/example",
+               "CI_POLICY_EXCEPTIONS": (root / "exceptions.yml").as_uri()}
         run = subprocess.run(["bun", str(script)], cwd=root, env=env, capture_output=True, text=True)
         return run.returncode, run.stdout + run.stderr
 
@@ -82,12 +82,27 @@ class CiPolicy(unittest.TestCase):
             code, out = policy({**ALIGNED, "pr-title.yml": caller("PR title", "pr-title.yml", on)})
             self.assertEqual((code, re.findall(r"^::warning.*title=ci-policy ([\w-]+)::", out, re.M)), (0, ["title-push"]), out)
 
-    def test_written_exceptions_allow_a_literal_lane_and_runner_var(self):
-        lan = {"on": {"workflow_call": None}, "jobs": {"build": {"runs-on": "ci", "timeout-minutes": 5, "steps": [{"run": "true"}]}}}
-        workflows = {**ALIGNED, "ci.yml": "# ci-policy: allow runner-var public\n" + ALIGNED["ci.yml"],
-                     "lan.yml": "# ci-policy: allow lane needs the LAN\n" + json.dumps(lan)}
-        code, out = policy(workflows, runner="")
-        self.assertEqual((code, re.findall(r"^::\w+.*$", out, re.M)), (0, []), out)
+    def test_only_the_org_list_waives_and_each_waiver_prints(self):
+        job = lambda runs_on: {"runs-on": runs_on, "timeout-minutes": 5, "steps": [{"run": "true"}]}
+        lan = {"on": {"workflow_call": None}, "jobs": {"build": job("ci"), "mac": job("macos-15")}}
+        waive = lambda repo, rule: {"repo": repo, "rule": rule, "reason": "why", "issue": "RSI-1"}
+        exceptions = [waive("example", "runner-var"), waive("example", "hosted"), waive("example", "shallow"), waive("other", "lane")]
+        code, out = policy({**ALIGNED, "lan.yml": "# ci-policy: allow lane needs the LAN\n" + json.dumps(lan)}, runner="", exceptions=exceptions)
+        self.assertEqual((code, re.findall(r"^::(\w+).*title=ci-policy ([\w -]+)::", out, re.M)), (0, [
+            ("notice", "runner-var"), ("warning", "allow-comment"), ("warning", "lane"), ("notice", "hosted"),
+            ("notice", "waived runner-var"), ("notice", "waived hosted"), ("notice", "waived shallow")]), out)
+
+    def test_org_list_entries_are_complete_and_unique(self):
+        entries = subprocess.run(["bun", "-e", "console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text())))", str(EXCEPTIONS)],
+                                 capture_output=True, text=True, check=True).stdout
+        pairs = []
+        for e in json.loads(entries):
+            self.assertEqual(set(e), {"repo", "rule", "reason", "issue"}, e)
+            self.assertIn(e["rule"], set(re.findall(r'report\("([\w-]+)"', SCRIPT)), e)
+            self.assertRegex(e["issue"], r"^(RSI|VONE|FIX)-\d+$", e)
+            self.assertTrue(e["reason"].strip(), e)
+            pairs.append((e["repo"], e["rule"]))
+        self.assertEqual(len(pairs), len(set(pairs)), pairs)
 
     def test_lane_without_its_route_fails(self):
         route = "fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')"

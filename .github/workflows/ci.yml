@@ -1,13 +1,12 @@
-# ci-policy: allow runner-var a public repository; its fork PRs never start an rsi-k3s pod
 name: CI
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: [.github/workflows/**, .github/actionlint.yaml, actions/**, tests/**, workflow-templates/**]
+    paths: [.github/workflows/**, .github/actionlint.yaml, .github/ci-policy-exceptions.yml, actions/**, tests/**, workflow-templates/**]
   push:
     branches: [main]
-    paths: [.github/workflows/**, .github/actionlint.yaml, actions/**, tests/**, workflow-templates/**]
+    paths: [.github/workflows/**, .github/actionlint.yaml, .github/ci-policy-exceptions.yml, actions/**, tests/**, workflow-templates/**]
 
 permissions:
   contents: read
