@@ -51,7 +51,7 @@ RULES = {"runner-var", "one-job", "lane", "hosted", "host", "timeout", "no-edite
 PROMOTED = {"runner-var", "timeout", "no-edited"}
 
 
-def policy(workflows, runner="ci", exceptions=(), states=()):
+def policy(workflows, runner="ci", exceptions=(), states=(), visibility="private"):
     """Run the policy; states maps file to API state, and None serves an API error."""
     class Api(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -74,7 +74,7 @@ def policy(workflows, runner="ci", exceptions=(), states=()):
         script.write_text(SCRIPT)
         (root / "exceptions.yml").write_text(json.dumps(list(exceptions)))
         (root / "state.js").write_text(STATE)
-        env = {"PATH": os.environ["PATH"], "RSI_CI_RUNNER": runner, "GITHUB_REPOSITORY": "RSI-Software/example",
+        env = {"PATH": os.environ["PATH"], "RSI_CI_RUNNER": runner, "REPOSITORY_VISIBILITY": visibility, "GITHUB_REPOSITORY": "RSI-Software/example",
                "CI_POLICY_EXCEPTIONS": (root / "exceptions.yml").as_uri(), "RUNNER_TEMP": directory,
                "GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}"}
         state = subprocess.run(["bun", str(root / "state.js"), str(root / "disabled-workflows")], cwd=root, env=env, capture_output=True, text=True)
@@ -113,6 +113,21 @@ class CiPolicy(unittest.TestCase):
             ("notice", "runner-var", "repository"), ("warning", "allow-comment", "a"), ("warning", "lane", "build"),
             ("notice", "lane", "zot"), ("notice", "hosted", "mac"), ("notice", "waived runner-var", "1"),
             ("notice", "waived hosted", "1"), ("notice", "waived lane", "lan"), ("warning", "waived shallow", "0")]), out)
+
+    def test_edited_needs_a_title_or_body_read_outside_comments(self):
+        def body(read):
+            job = {"if": "!github.event.pull_request.draft", "runs-on": "${{ vars.RSI_CI_RUNNER }}", "timeout-minutes": 5, "steps": [{"run": read}]}
+            return "on:\n  pull_request:\n    types: [opened, edited]\n# reads pull_request.body\njobs:\n  body: " + json.dumps(job) + "\n"
+        for read, flagged in (('echo "${{ github.event.pull_request.body }}"', False),
+                              ('gh api "repos/x/pulls/${N}" --jq .body > body.md', False),
+                              ('gh api "repos/x/pulls/${N}/comments" --jq ".[].body"', True),
+                              ("true", True)):
+            out = policy({**ALIGNED, "body.yml": body(read)})[1]
+            self.assertEqual("ci-policy no-edited" in out, flagged, out)
+
+    def test_public_repository_needs_no_runner_variable(self):
+        code, out = policy(ALIGNED, runner="", visibility="public")
+        self.assertEqual((code, re.findall(r"^::(\w+).*title=ci-policy ([\w-]+)::", out, re.M)), (0, [("notice", "runner-var")]), out)
 
     def test_paths_filtered_pull_request_runs_every_stack_layer(self):
         # GitHub filters a stack's top layer against the layer below, so a paths-filtered workflow skips drafts only (RSI-870).

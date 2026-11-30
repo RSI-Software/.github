@@ -209,7 +209,7 @@ concurrency:
 - The **workflow name** blocks **cross-workflow cancels**
 - A **`main` push** never **cancels**
 
-A job that reads the title keeps `edited`, unfiltered.
+A job that reads the title or body keeps `edited`, unfiltered.
 A body-edit skip cancels a real run and its skipped check hides an earlier failure.
 
 ### Draft and stack skip

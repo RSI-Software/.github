@@ -3,11 +3,6 @@
 # every ci-policy run prints its waivers, and warns on one that waives nothing.
 
 - repo: .github
-  rule: runner-var
-  reason: a public repository; its fork PRs never start an rsi-k3s pod
-  issue: RSI-889
-
-- repo: .github
   rule: lane
   job: k3s-deploy.yml/tag
   reason: k3s-deploy needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
