@@ -69,6 +69,12 @@
   issue: RSI-1411
 
 - repo: rsi
+  rule: lane
+  job: snapshot.yml/test
+  reason: runs its test stage on buildkitd-pr, reachable only in the cluster
+  issue: RSI-1562
+
+- repo: rsi
   rule: host
   job: cluster-deploy.yml/deploy
   reason: applies ARC lanes and their controller as cluster admin, so never runs on them
