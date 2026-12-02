@@ -1,0 +1,103 @@
+# The one image build for RSI CI: node BuildKit on an ARC pod, zot as registry and layer cache.
+# Contract: docs/image-build.md.
+name: Image build
+description: Build one image on node BuildKit; push it to zot, or build only
+
+inputs:
+  image:
+    description: zot repository, with no registry host or tag, e.g. shop
+    required: true
+  push:
+    description: true pushes <image>:<tag> through buildkitd-main; false builds through buildkitd-pr and pushes nothing
+    required: false
+    default: "false"
+  tag:
+    description: Tag to push; required with push
+    required: false
+    default: ""
+  context:
+    description: Build context
+    required: false
+    default: "."
+  file:
+    description: Dockerfile path
+    required: false
+    default: Dockerfile
+  target:
+    description: Stage to build; empty builds the last
+    required: false
+    default: ""
+  build-args:
+    description: One KEY=VALUE per line; blank lines skip
+    required: false
+    default: ""
+  no-cache:
+    description: true builds every step afresh; a push still writes the zot cache
+    required: false
+    default: "false"
+
+outputs:
+  digest:
+    description: The pushed manifest digest; empty without push
+    value: ${{ steps.build.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build the image
+      id: build
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PUSH: ${{ inputs.push }}
+        TAG: ${{ inputs.tag }}
+        CONTEXT: ${{ inputs.context }}
+        FILE: ${{ inputs.file }}
+        TARGET: ${{ inputs.target }}
+        BUILD_ARGS: ${{ inputs.build-args }}
+        NO_CACHE: ${{ inputs.no-cache }}
+      run: |
+        set -euo pipefail
+        ref="192.168.1.231:5002/$IMAGE"
+        if [[ ! "$IMAGE" =~ ^[a-z0-9][a-z0-9._/-]*$ ]]; then
+          echo "::error::image is a zot repository with no registry host or tag, not '$IMAGE'"; exit 2
+        fi
+        # Read-only zot login from ARC; buildx keeps its state in RUNNER_TEMP.
+        if [[ -n "${RSI_REGISTRY_CONFIG:-}" && -r "$RSI_REGISTRY_CONFIG/config.json" ]]; then
+          export DOCKER_CONFIG="$RSI_REGISTRY_CONFIG"
+        elif [[ "$PUSH" == true ]]; then
+          echo "::error::ARC registry auth config is not mounted or readable"; exit 1
+        fi
+        export BUILDX_CONFIG="$RUNNER_TEMP/buildx"
+        args=(--file "${FILE:-Dockerfile}" --platform linux/amd64 --provenance=false)
+        if [[ -n "$TARGET" ]]; then args+=(--target "$TARGET"); fi
+        while IFS= read -r pair; do
+          if [[ -n "$pair" ]]; then args+=(--build-arg "$pair"); fi
+        done <<<"$BUILD_ARGS"
+        if [[ "$NO_CACHE" == true ]]; then args+=(--no-cache); fi
+        args+=(--cache-from "type=registry,ref=$ref:cache,registry.insecure=true")
+        # Pushes build on buildkitd-main, everything else on buildkitd-pr: infra/docs/rsi-k3s.md#buildkit.
+        if [[ "$PUSH" == true ]]; then
+          if [[ -z "$TAG" ]]; then echo "::error::push needs a tag"; exit 2; fi
+          cache="main"
+          # Min mode: max wrote ~20 GB/day of builder-stage layers to zot (RSI-310). A failed export never fails the build.
+          args+=(--cache-to "type=registry,ref=$ref:cache,mode=min,image-manifest=true,oci-mediatypes=true,registry.insecure=true,ignore-error=true"
+            --output "type=image,name=$ref:$TAG,push=true,registry.insecure=true")
+        else
+          cache="pr"
+          args+=(--output type=cacheonly)
+        fi
+        builder="rsi-$cache"
+        if ! docker buildx inspect "$builder" >/dev/null 2>&1; then
+          docker buildx create --name "$builder" --driver remote "tcp://buildkitd-$cache.buildkit.svc.cluster.local:1234"
+        fi
+        meta="$RUNNER_TEMP/image-build.json"
+        rm -f "$meta"
+        docker buildx build "${CONTEXT:-.}" --builder "$builder" "${args[@]}" --metadata-file "$meta"
+        if [[ "$PUSH" == true ]]; then
+          digest=$(jq -er '."containerimage.digest"' "$meta")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "$ref:$TAG is $ref@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "Built $IMAGE from ${FILE:-Dockerfile}; pushed nothing" | tee -a "$GITHUB_STEP_SUMMARY"
+        fi

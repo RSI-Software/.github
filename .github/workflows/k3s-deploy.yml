@@ -1,13 +1,11 @@
-# The release route for k3s apps: tag the commit <prefix><N>, build once on a CI lane, push
+# The release route for k3s apps: tag the commit <prefix><N>, build each image on a CI lane, push
 # to zot, render the manifests with the pushed digests, and post them to k3s-hq in one
 # OIDC-signed call. A promotion (`source`) skips the build and posts the digests zot holds for
-# the commit, which k3s-hq admits only if the source's last pass ran them.
-# No buildah, kubectl or kubeconfig. Callers and contract: docs/k3s-deploy.md.
+# the commit, which k3s-hq admits only if the source's last pass ran them. A pull request only
+# builds: no tag, no push, no release. No buildah, kubectl or kubeconfig. Callers and contract: docs/k3s-deploy.md.
 #
-# Layer cache: each repository keeps `<repository>:cache` in zot, min mode, on top of
-# the node-local buildkitd-main cache. Max mode wrote ~20 GB/day of builder-stage layers to zot
-# (RSI-310); a local cache miss now rebuilds those stages. Any ARC job can push it, as any branch could
-# `sudo buildah` on the old path; what runs is the digest this job built and k3s-hq pins.
+# Builds run the shared image build (actions/image-build), one leg per image: zot layer cache, min mode.
+# Any ARC job can push zot; what runs is the digest this run built and k3s-hq pins.
 name: k3s deploy
 
 on:
@@ -63,6 +61,7 @@ jobs:
   # a new commit takes the highest number plus one, so a rolled-back number is never reused.
   # Its own job, one step and no checkout: the only place contents: write and actions: write reach.
   tag:
+    if: github.event_name != 'pull_request'
     runs-on: ci
     timeout-minutes: 5
     permissions:
@@ -144,11 +143,80 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "Revision $revision" >> "$GITHUB_STEP_SUMMARY"
 
-  release:
+  # One leg per image. On main each pushes <repository>:<commit> and hands its digest to release;
+  # on a pull request each builds through buildkitd-pr and pushes nothing.
+  build:
     needs: tag
+    if: >-
+      !cancelled() && inputs.source == '' &&
+      (github.event_name == 'pull_request' || needs.tag.outputs.revision != '')
+    # A plain ARC pod: buildkitd and zot are reachable from inside the cluster.
+    runs-on: ci
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.images) }}
+    permissions:
+      contents: read
+    env:
+      IMAGES: '[${{ toJSON(matrix) }}]'
+    steps:
+      - &check
+        name: Check the inputs
+        id: check
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array" and length > 0 and all(.[];
+              .repository | type == "string" and length > 0 and (test("[@\\s]|:[^/]*$") | not))' <<<"$IMAGES" >/dev/null \
+            || { echo "images must be a non-empty array of {repository, dockerfile?, context?, build-args?}; repository carries no tag" >&2; exit 2; }
+          # Every image pushes to zot: drop any registry host and `library/`.
+          jq -c 'map(.repository |= (sub("^([^/]*[.:][^/]*|localhost)/"; "") | sub("^library/"; "")))' \
+            <<<"$IMAGES" > "$RUNNER_TEMP/k3s-images.json"
+          echo "repository=$(jq -r '.[0].repository' "$RUNNER_TEMP/k3s-images.json")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # The caller's own build-args come after K3S_DEPLOY_REVISION, so they win.
+      - name: Build the image
+        id: build
+        uses: $/actions/image-build
+        with:
+          image: ${{ steps.check.outputs.repository }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tag: ${{ github.sha }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          build-args: |
+            ${{ needs.tag.outputs.revision && format('K3S_DEPLOY_REVISION={0}', needs.tag.outputs.revision) || '' }}
+            ${{ matrix['build-args'] }}
+
+      - name: Record the digest
+        if: github.event_name != 'pull_request'
+        env:
+          REPOSITORY: ${{ steps.check.outputs.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          LEG: ${{ strategy.job-index }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/k3s-built"
+          jq -nc --arg repository "$REPOSITORY" --arg digest "$DIGEST" '{$repository, $digest}' > "$RUNNER_TEMP/k3s-built/$LEG.jsonl"
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: k3s-built-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/k3s-built
+          retention-days: 1
+
+  release:
+    needs: [tag, build]
     # No revision: the tag job handed this commit to the caller's run on main.
-    if: needs.tag.outputs.revision != ''
-    # A plain ARC pod: buildkitd, zot and the LAN k3s.rsi.nz are reachable from inside the cluster.
+    if: >-
+      !cancelled() && needs.tag.outputs.revision != '' &&
+      (needs.build.result == 'success' || inputs.source != '')
+    # A plain ARC pod: zot and the LAN k3s.rsi.nz are reachable from inside the cluster.
     runs-on: ci
     timeout-minutes: ${{ inputs.timeout-minutes }}
     # One release at a time per app; k3s-hq refuses another commit's while one runs.
@@ -165,18 +233,9 @@ jobs:
       K3S_DEPLOY_REVISION: ${{ needs.tag.outputs.revision }}
       REGISTRY: 192.168.1.231:5002
       RELEASES: https://k3s.rsi.nz/api/releases
+      IMAGES: ${{ inputs.images }}
     steps:
-      - name: Check the inputs
-        env:
-          IMAGES: ${{ inputs.images }}
-        run: |
-          set -euo pipefail
-          jq -e 'type == "array" and length > 0 and all(.[];
-              .repository | type == "string" and length > 0 and (test("[@\\s]|:[^/]*$") | not))' <<<"$IMAGES" >/dev/null \
-            || { echo "images must be a non-empty array of {repository, dockerfile?, context?, build-args?}; repository carries no tag" >&2; exit 2; }
-          # Every image pushes to zot: drop any registry host and `library/`.
-          jq -c 'map(.repository |= (sub("^([^/]*[.:][^/]*|localhost)/"; "") | sub("^library/"; "")))' \
-            <<<"$IMAGES" > "$RUNNER_TEMP/k3s-images.json"
+      - *check
 
       - name: Check out the commit under release
         uses: actions/checkout@v5
@@ -188,36 +247,13 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - name: Build and push the images
+      - name: Collect the built digests
         if: inputs.source == ''
-        run: |
-          set -euo pipefail
-          if [[ -z "${RSI_REGISTRY_CONFIG:-}" || ! -r "$RSI_REGISTRY_CONFIG/config.json" ]]; then
-            echo "::error::ARC registry auth config is not mounted or readable"; exit 1
-          fi
-          export DOCKER_CONFIG="$RSI_REGISTRY_CONFIG" BUILDX_CONFIG="$RUNNER_TEMP/buildx"
-          docker buildx create --name k3s-deploy --driver remote tcp://buildkitd-main.buildkit.svc.cluster.local:1234 --use
-          : > "$RUNNER_TEMP/k3s-built.jsonl"
-          while IFS= read -r img; do
-            ref="$REGISTRY/$(jq -r .repository <<<"$img")"
-            # The caller's own build-args come after, so they win.
-            args=(--build-arg "K3S_DEPLOY_REVISION=$K3S_DEPLOY_REVISION")
-            while IFS= read -r pair; do
-              if [[ -n "$pair" ]]; then args+=(--build-arg "$pair"); fi
-            done < <(jq -r '.["build-args"] // ""' <<<"$img")
-            echo "Building $ref:$SHA"
-            # A cache export failure never fails the release.
-            docker buildx build "$(jq -r '.context // "."' <<<"$img")" \
-              --file "$(jq -r '.dockerfile // "Dockerfile"' <<<"$img")" "${args[@]}" \
-              --platform linux/amd64 --provenance=false \
-              --cache-from "type=registry,ref=$ref:cache,registry.insecure=true" \
-              --cache-to "type=registry,ref=$ref:cache,mode=min,image-manifest=true,oci-mediatypes=true,registry.insecure=true,ignore-error=true" \
-              --output "type=image,name=$ref:$SHA,push=true,registry.insecure=true" \
-              --metadata-file "$RUNNER_TEMP/k3s-build.json"
-            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/k3s-build.json")
-            jq -c --arg digest "$digest" '{repository, digest: $digest}' <<<"$img" >> "$RUNNER_TEMP/k3s-built.jsonl"
-            echo "$ref:$SHA is $ref@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
-          done < <(jq -c '.[]' "$RUNNER_TEMP/k3s-images.json")
+        uses: actions/download-artifact@v8
+        with:
+          pattern: k3s-built-*
+          path: ${{ runner.temp }}/k3s-built
+          merge-multiple: true
 
       # The source's release pushed <repository>:<commit>; k3s-hq refuses a digest its pass never ran.
       - name: Resolve the promoted images
@@ -226,7 +262,7 @@ jobs:
           set -euo pipefail
           auth=$(jq -er --arg r "$REGISTRY" '.auths[$r].auth' "$RSI_REGISTRY_CONFIG/config.json" 2>/dev/null) \
             || { echo "::error::ARC registry auth config has no $REGISTRY login"; exit 1; }
-          : > "$RUNNER_TEMP/k3s-built.jsonl"
+          mkdir -p "$RUNNER_TEMP/k3s-built"
           while IFS= read -r repository; do
             # HEAD by tag; the auth rides stdin, never argv.
             digest=$(curl -fsSI --max-time 30 -H @- \
@@ -236,7 +272,7 @@ jobs:
             if [[ -z "$digest" ]]; then
               echo "::error::zot has no $repository:$SHA to promote; $SOURCE never released this commit"; exit 1
             fi
-            jq -nc --arg repository "$repository" --arg digest "$digest" '{$repository, $digest}' >> "$RUNNER_TEMP/k3s-built.jsonl"
+            jq -nc --arg repository "$repository" --arg digest "$digest" '{$repository, $digest}' >> "$RUNNER_TEMP/k3s-built/promoted.jsonl"
             echo "$REGISTRY/$repository:$SHA is $REGISTRY/$repository@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
           done < <(jq -r '.[].repository' "$RUNNER_TEMP/k3s-images.json")
 
@@ -262,7 +298,8 @@ jobs:
               .replace(/^([^/]*[.:][^/]*|localhost)\//, "")
               .replace(/^library\//, "");
           const built = new Map<string, string>();
-          for (const line of (await Bun.file(`${RUNNER_TEMP}/k3s-built.jsonl`).text()).split("\n")) {
+          const lines = [...new Bun.Glob("*.jsonl").scanSync(`${RUNNER_TEMP}/k3s-built`)].map((f) => Bun.file(`${RUNNER_TEMP}/k3s-built/${f}`).text());
+          for (const line of (await Promise.all(lines)).join("\n").split("\n")) {
             if (!line) continue;
             const { repository: name, digest } = JSON.parse(line);
             built.set(repository(name), `${REGISTRY}/${name}@${digest}`);

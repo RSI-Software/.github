@@ -10,6 +10,12 @@
 
 - repo: .github
   rule: lane
+  job: k3s-deploy.yml/build
+  reason: k3s-deploy needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
+  issue: RSI-889
+
+- repo: .github
+  rule: lane
   job: k3s-deploy.yml/release
   reason: k3s-deploy needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
   issue: RSI-889

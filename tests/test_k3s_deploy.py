@@ -1,4 +1,4 @@
-"""Execute the workflow's real Bash, jq and Bun with fixture docker and curl."""
+"""Execute the workflow's and image build's real Bash, jq and Bun with fixture docker and curl."""
 import json
 import os
 from pathlib import Path
@@ -9,20 +9,22 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/k3s-deploy.yml"
+ACTION = ROOT / "actions/image-build/action.yml"
 REGISTRY = "192.168.1.231:5002"
 SHA = "a" * 40
 DIGEST = "sha256:" + "d" * 64
 
 
-def script(name):
-    lines = WORKFLOW.read_text().splitlines()
-    start = lines.index("      - name: " + name)
-    start = next(i for i in range(start, len(lines)) if lines[i] == "        run: |") + 1
+def script(name, path=WORKFLOW):
+    lines = path.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.lstrip(" -") == "name: " + name)
+    start = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+    indent = " " * (len(lines[start]) - len(lines[start].lstrip()) + 2)
     body = []
-    for line in lines[start:]:
-        if line and not line.startswith("          "):
+    for line in lines[start + 1:]:
+        if line and not line.startswith(indent):
             break
-        body.append(line[10:])
+        body.append(line[len(indent):])
     return "\n".join(body)
 
 
@@ -42,6 +44,8 @@ if tool == "git":
         print(f"{sha}\t{ref}")
     finish()
 if tool == "docker":
+    if args[:2] == ["buildx", "inspect"]:
+        finish(1)
     if args[:2] == ["buildx", "build"]:
         meta = args[args.index("--metadata-file") + 1]
         pathlib.Path(meta).write_text(json.dumps({"containerimage.digest": s["digest"]}))
@@ -107,9 +111,9 @@ class WorkflowTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_step(self, name, expected=0):
+    def run_step(self, name, expected=0, path=WORKFLOW):
         self.fixture.write_text(json.dumps(self.state))
-        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script(name)], env=self.env,
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script(name, path)], env=self.env,
                                 capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
         self.state = json.loads(self.fixture.read_text())
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
@@ -178,20 +182,33 @@ class WorkflowTests(unittest.TestCase):
         self.env["GITHUB_REF"] = "refs/heads/feature"
         self.assertIn("only refs/heads/main", self.tag([], expected=2))
 
-    def test_build_pushes_the_commit_tag_with_the_registry_cache(self):
-        self.check([{"repository": "shop", "dockerfile": "deploy/Dockerfile", "context": "src",
-                     "build-args": "COMMIT=x\nMODE=prod"}])
-        self.run_step("Build and push the images")
+    def build(self, push):
+        self.env.update(IMAGE="shop", PUSH=push, TAG=SHA, CONTEXT="src", FILE="deploy/Dockerfile", TARGET="",
+                        BUILD_ARGS="K3S_DEPLOY_REVISION=r5\n\nCOMMIT=x\nMODE=prod", NO_CACHE="false")
+        self.run_step("Build the image", path=ACTION)
+        create = next(c["args"] for c in self.state["calls"] if c["args"][:2] == ["buildx", "create"])
         build = next(c["args"] for c in self.state["calls"] if c["args"][:2] == ["buildx", "build"])
+        self.assertEqual(build[2:15], ["src", "--builder", create[3], "--file", "deploy/Dockerfile", "--platform",
+                                       "linux/amd64", "--provenance=false", "--build-arg", "K3S_DEPLOY_REVISION=r5",
+                                       "--build-arg", "COMMIT=x", "--build-arg"])
+        self.assertIn(f"type=registry,ref={REGISTRY}/shop:cache,registry.insecure=true", build)
+        return create[-1], build
+
+    def test_build_pushes_the_tag_with_the_registry_cache(self):
+        endpoint, build = self.build("true")
         ref = f"{REGISTRY}/shop"
-        self.assertEqual(build[2:11], ["src", "--file", "deploy/Dockerfile", "--build-arg", "K3S_DEPLOY_REVISION=r5",
-                                      "--build-arg", "COMMIT=x", "--build-arg", "MODE=prod"])
-        self.assertIn(f"type=registry,ref={ref}:cache,registry.insecure=true", build)
+        self.assertEqual(endpoint, "tcp://buildkitd-main.buildkit.svc.cluster.local:1234")
         self.assertIn(f"type=registry,ref={ref}:cache,mode=min,image-manifest=true,oci-mediatypes=true,"
                       "registry.insecure=true,ignore-error=true", build)
         self.assertIn(f"type=image,name={ref}:{SHA},push=true,registry.insecure=true", build)
-        self.assertEqual(json.loads((self.dir / "k3s-built.jsonl").read_text()),
-                         {"repository": "shop", "digest": DIGEST})
+        self.assertEqual((self.dir / "output").read_text().strip(), f"digest={DIGEST}")
+
+    def test_build_without_push_writes_nothing_to_zot(self):
+        endpoint, build = self.build("false")
+        self.assertEqual(endpoint, "tcp://buildkitd-pr.buildkit.svc.cluster.local:1234")
+        self.assertEqual(build[build.index("--output") + 1], "type=cacheonly")
+        self.assertNotIn("--cache-to", build)
+        self.assertFalse((self.dir / "output").exists())
 
     def test_promote_resolves_the_commit_digest_without_a_build(self):
         (self.dir / "registry/config.json").write_text(json.dumps({"auths": {REGISTRY: {"auth": "Y2k6cHc="}}}))
@@ -204,7 +221,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(head["args"][-1], f"http://{REGISTRY}/v2/shop/manifests/{SHA}")
         self.assertEqual(head["stdin"].strip(), "Authorization: Basic Y2k6cHc=")
         self.assertNotIn("Y2k6cHc=", " ".join(head["args"]))
-        self.assertEqual(json.loads((self.dir / "k3s-built.jsonl").read_text()),
+        self.assertEqual(json.loads((self.dir / "k3s-built/promoted.jsonl").read_text()),
                          {"repository": "shop", "digest": DIGEST})
         self.state["missing"] = True
         self.assertIn(f"zot has no shop:{SHA} to promote", self.run_step("Resolve the promoted images", 1))
@@ -213,7 +230,8 @@ class WorkflowTests(unittest.TestCase):
 
     def render(self, manifests, expected=0):
         self.env["MANIFESTS"] = textwrap.dedent(manifests)
-        (self.dir / "k3s-built.jsonl").write_text(json.dumps({"repository": "shop", "digest": DIGEST}) + "\n")
+        (self.dir / "k3s-built").mkdir(exist_ok=True)
+        (self.dir / "k3s-built/0.jsonl").write_text(json.dumps({"repository": "shop", "digest": DIGEST}))
         return self.run_step("Render the manifests", expected)
 
     def body(self):
