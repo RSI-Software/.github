@@ -19,8 +19,8 @@ on:
         description: >-
           JSON array of images to build, or with source to promote, e.g.
           [{"repository": "render-api", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=..."}].
-          Each pushes as 192.168.1.231:5002/<repository>:<commit>; repository carries no tag.
-          Each build also gets build-arg K3S_DEPLOY_REVISION=<revision tag>, before its own build-args.
+          On main each pushes as 192.168.1.231:5002/<repository>:<commit>; repository carries no tag.
+          A main build also gets build-arg K3S_DEPLOY_REVISION=<revision tag>, before its own build-args.
         required: true
         type: string
       manifests:
@@ -153,6 +153,10 @@ jobs:
     # A plain ARC pod: buildkitd and zot are reachable from inside the cluster.
     runs-on: ci
     timeout-minutes: ${{ inputs.timeout-minutes }}
+    # Leg N of a newer commit waits for leg N of the older, so releases queue in commit order.
+    concurrency:
+      group: k3s-deploy-build-${{ github.repository }}-${{ inputs.app }}-${{ github.event_name == 'pull_request' && github.run_id || 'main' }}-${{ strategy.job-index }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -207,8 +211,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: k3s-built-${{ strategy.job-index }}
+          # A rerun builds again and replaces the attempt's digest.
+          overwrite: true
           path: ${{ runner.temp }}/k3s-built
-          retention-days: 1
 
   release:
     needs: [tag, build]

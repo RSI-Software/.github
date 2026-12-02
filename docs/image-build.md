@@ -8,7 +8,7 @@
         uses: RSI-Software/.github/actions/image-build@<full SHA>
         with:
           image: shop
-          push: ${{ github.event_name == 'push' }}
+          push: ${{ github.ref == 'refs/heads/main' }}
           tag: ${{ github.sha }}
           file: deploy/Dockerfile
           build-args: |
@@ -28,7 +28,7 @@
 | `no-cache` | `false` |
 
 - **Push** builds on [`buildkitd-main`](https://github.com/RSI-Software/rsi/blob/main/infra/docs/rsi-k3s.md#buildkit)
-- **No push** builds on `buildkitd-pr`, **writes nothing**
+- **No push** builds on `buildkitd-pr`, **writes nothing to zot**
 - **Every build reads** `<image>:cache` from zot
 - **A push writes** it back, **min mode**
 - **Max mode** wrote ~20 GB a day (RSI-310)
