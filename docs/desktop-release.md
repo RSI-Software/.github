@@ -27,7 +27,8 @@ jobs:
 ```
 
 - Repo variable **`RSI_CI_RUNNER=ci`**, per [CI](ci.md#checklist)
-- `tag` **empty builds only**; artifacts `desktop-<os>`, kept **7 days**
+- `tag` **empty builds only**
+- Artifacts `desktop-<os>`, kept **7 days**
 - `working-directory`: the app's **`package.json`**
 - **Bun** installs, from `packageManager`
 - Output stays in electron-builder's **`dist/`**
@@ -40,7 +41,7 @@ Builds are **unsigned**, for team apps.
 - Windows **SmartScreen warns**
 - macOS gets an **ad-hoc** signature only
 - macOS users **run `xattr -cr`** on a downloaded app
-- **No auto-update**: no update metadata ships
+- **No auto-update** metadata ships
 - macOS **auto-update needs** a Developer ID
 
 ## Footguns
