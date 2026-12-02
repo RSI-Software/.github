@@ -75,6 +75,8 @@ jobs:
           name: desktop-${{ matrix.os }}
           path: ${{ inputs.working-directory }}/${{ matrix.files }}
           if-no-files-found: error
+          # Private repos pay for artifact storage past the free quota; releases keep the builds.
+          retention-days: 7
 
   publish:
     if: inputs.tag != ''
