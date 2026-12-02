@@ -62,7 +62,7 @@ runs:
         if [[ ! "$IMAGE" =~ ^[a-z0-9][a-z0-9._/-]*$ ]]; then
           echo "::error::image is a zot repository with no registry host or tag, not '$IMAGE'"; exit 2
         fi
-        # Read-only zot login from ARC; buildx keeps its state in RUNNER_TEMP.
+        # ARC's zot push login (rsi-k3s CI push identity); buildx keeps its state in RUNNER_TEMP.
         if [[ -n "${RSI_REGISTRY_CONFIG:-}" && -r "$RSI_REGISTRY_CONFIG/config.json" ]]; then
           export DOCKER_CONFIG="$RSI_REGISTRY_CONFIG"
         elif [[ "$PUSH" == true ]]; then

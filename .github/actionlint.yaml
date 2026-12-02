@@ -4,5 +4,5 @@ self-hosted-runner:
 paths:
   .github/workflows/k3s-deploy.yml:
     ignore:
-      # actionlint 1.7.12 rejects the self-repository `$/` action syntax: rhysd/actionlint#760.
+      # actionlint 1.7.12 rejects the self-repository `$/` action syntax: rhysd/actionlint#711.
       - 'specifying action "\$/actions/[a-z-]+" in invalid format'

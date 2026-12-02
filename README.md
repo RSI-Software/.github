@@ -8,7 +8,9 @@ See [actionlint](docs/actionlint.md) for the shared workflow lint.
 
 See [PR title](docs/pr-title.md) for the shared pull-request title lint.
 
-See [k3s deploy](docs/k3s-deploy.md) for the shared app release workflow and [image build](docs/k3s-deploy.md#image-build).
+See [k3s deploy](docs/k3s-deploy.md) for the shared app release workflow.
+
+See [Image build](docs/image-build.md) for the shared image build step.
 
 See [Desktop release](docs/desktop-release.md) for the shared Electron build for Linux, Windows and macOS.
 
