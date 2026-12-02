@@ -58,12 +58,6 @@
 
 - repo: rsi
   rule: lane
-  job: rsi-agent.yml/image
-  reason: builds on buildkitd-pr, reachable only in the cluster
-  issue: RSI-1411
-
-- repo: rsi
-  rule: lane
   job: rsi-agent.yml/prepare
   reason: reads the live pins and bootstrap copy on the cluster LAN
   issue: RSI-1411
