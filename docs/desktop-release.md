@@ -28,7 +28,7 @@ jobs:
 
 - Repo variable **`RSI_CI_RUNNER=ci`**, per [CI](ci.md#checklist)
 - `tag` **empty builds only**
-- Artifacts `desktop-<os>`, kept **7 days**
+- Artifacts `desktop-<os>`, kept **1 day**
 - `working-directory`: the app's **`package.json`**
 - **Bun** installs, from `packageManager`
 - Output stays in electron-builder's **`dist/`**
