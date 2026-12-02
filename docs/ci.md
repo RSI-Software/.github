@@ -282,6 +282,7 @@ Detail: [rsi-k3s routing](https://github.com/RSI-Software/rsi/blob/main/infra/do
 ### Image builds
 
 Node BuildKit, no Docker daemon: [rsi-k3s BuildKit](https://github.com/RSI-Software/rsi/blob/main/infra/docs/rsi-k3s.md#buildkit).
+The one build step: [image build](image-build.md).
 
 [capacity]: https://github.com/RSI-Software/rsi/blob/main/infra/managed/rsi-k3s/capacity.yaml
 

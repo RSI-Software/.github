@@ -3,11 +3,13 @@
 [`k3s-deploy.yml`](../.github/workflows/k3s-deploy.yml) releases one app from `main` through k3s-hq.
 
 1. **Tag** the commit `<prefix><N>`, its own job
-2. **Build** each image on `ci`, zot layer cache
+2. **Build** each image, one leg each: [image build](image-build.md)
 3. **Push** it to zot as `<repository>:<commit>`
 4. **Render** the manifests with the pushed digests
 5. **Post** them to k3s-hq, OIDC-signed
 6. **Red** on any result but `released`
+
+A **pull request only builds**: no tag, push, or release.
 
 Route: `https://k3s.rsi.nz/api/releases`, LAN.
 k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://github.com/RSI-Software/rsi/blob/main/apps/k3s-hq/README.md#releases).
@@ -17,7 +19,7 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 ```yaml
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     permissions:
       contents: write
       actions: write
@@ -35,6 +37,7 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 - **`K3S_DEPLOY_REVISION`** holds the **full tag**
 - It reaches the **build-arg** and **manifests env**
 - **Write grants** reach only the tag job
+- A **PR run** builds each image, **pushes nothing**
 - The caller takes **`workflow_dispatch`**
 - **Pin a full SHA**; k3s-hq admits SHA or main
 - **Other images by digest**, or k3s-hq refuses

@@ -10,6 +10,8 @@ See [PR title](docs/pr-title.md) for the shared pull-request title lint.
 
 See [k3s deploy](docs/k3s-deploy.md) for the shared app release workflow.
 
+See [Image build](docs/image-build.md) for the shared image build step.
+
 See [Desktop release](docs/desktop-release.md) for the shared Electron build for Linux, Windows and macOS.
 
 See [CI](docs/ci.md) for workflow setup and the starter `ci.yml`: lanes, skips, memory, disk, and footguns.

@@ -1,0 +1,38 @@
+# Image build
+
+[`actions/image-build`](../actions/image-build/action.yml) is the **one image build** for RSI CI: node BuildKit, zot as registry and cache.
+[k3s deploy](k3s-deploy.md) runs it per image; any `ci` job can.
+
+```yaml
+      - id: image
+        uses: RSI-Software/.github/actions/image-build@<full SHA>
+        with:
+          image: shop
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tag: ${{ github.sha }}
+          file: deploy/Dockerfile
+          build-args: |
+            COMMIT=${{ github.sha }}
+      # ${{ steps.image.outputs.digest }}: the pushed digest
+```
+
+| Input | Default |
+| --- | --- |
+| `image` | required, no host or tag |
+| `push` | `false` |
+| `tag` | required with `push` |
+| `context` | `.` |
+| `file` | `Dockerfile` |
+| `target` | last stage |
+| `build-args` | one `KEY=VALUE` per line |
+| `no-cache` | `false` |
+
+- **Push** builds on [`buildkitd-main`](https://github.com/RSI-Software/rsi/blob/main/infra/docs/rsi-k3s.md#buildkit)
+- **No push** builds on `buildkitd-pr`, **writes nothing to zot**
+- **Every build reads** `<image>:cache` from zot
+- **A push writes** it back, **min mode**
+- **Max mode** wrote ~20 GB a day (RSI-310)
+- A **failed cache write** never fails the build
+- `digest` **output**: the pushed digest, or empty
+- **Push login** comes from ARC's `RSI_REGISTRY_CONFIG`
+- **Pin a full SHA**, as for [k3s deploy](k3s-deploy.md#caller)
