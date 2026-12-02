@@ -1,6 +1,6 @@
 # Desktop release
 
-[`desktop-release.yml`](../.github/workflows/desktop-release.yml) builds one Electron app for **Linux, Windows and macOS**, **all on rsi-k3s Linux**.
+[`desktop-release.yml`](../.github/workflows/desktop-release.yml) builds one Electron app for **Linux, Windows and macOS**, **all on Linux**, on the caller's CI runner.
 
 | OS | Ships | Made with |
 | --- | --- | --- |
