@@ -8,7 +8,7 @@
         uses: RSI-Software/.github/actions/image-build@<full SHA>
         with:
           image: shop
-          push: ${{ github.ref == 'refs/heads/main' }}
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           tag: ${{ github.sha }}
           file: deploy/Dockerfile
           build-args: |
