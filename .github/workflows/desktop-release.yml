@@ -1,0 +1,101 @@
+# Builds one Electron app for Linux, Windows and macOS on rsi-k3s, unsigned, and attaches
+# the builds to a release when given a tag. All three build on Linux. See docs/desktop-release.md.
+name: Desktop release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to attach the builds to; the release is created with generated notes if missing. Empty builds only.
+        type: string
+        default: ""
+      working-directory:
+        description: The app's directory, holding its package.json and electron-builder config.
+        type: string
+        default: "."
+
+permissions: {}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, args: --linux AppImage --x64, files: dist/*.AppImage }
+          # NSIS runs its 32-bit installer under Wine, which Kata lanes can't run: so `ci`, never a Docker lane.
+          - { os: win, args: --win nsis --x64, files: dist/*.exe }
+          # electron-builder can't sign on Linux; rcodesign ad-hoc signs, which Apple Silicon needs to launch.
+          - { os: mac, args: --mac dir --arm64, files: dist/*.zip }
+    runs-on: ${{ fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')['ci'] || vars.RSI_CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The runner image caches this version, so setup-node downloads nothing.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # Releases are rare and Wine is 1.4 GB, so it installs here rather than in the runner image.
+      - name: Install Wine
+        if: matrix.os == 'win'
+        working-directory: .
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends wine wine64 wine32:i386
+      - run: bun install --frozen-lockfile
+      - run: bunx electron-builder ${{ matrix.args }} --publish never
+      - name: Ad-hoc sign and zip the app
+        if: matrix.os == 'mac'
+        env:
+          RCODESIGN: "0.29.0"
+        run: |
+          base="https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$RCODESIGN"
+          file="apple-codesign-$RCODESIGN-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSLO --output-dir "$RUNNER_TEMP" "$base/$file"
+          curl -fsSL "$base/$file.sha256" | awk -v f="$RUNNER_TEMP/$file" '{print $1"  "f}' | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
+          app=$(find dist/mac-arm64 -maxdepth 1 -name '*.app' -print -quit)
+          "$RUNNER_TEMP/${file%.tar.gz}/rcodesign" sign "$app"
+          command -v zip > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zip; }
+          zip="$(basename "$app" .app | tr ' ' '-')-$(node -p 'require("./package.json").version')-mac-arm64.zip"
+          # -y keeps the frameworks' symlinks, which the signature covers.
+          (cd dist/mac-arm64 && zip -qry "../$zip" "$(basename "$app")")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.os }}
+          path: ${{ inputs.working-directory }}/${{ matrix.files }}
+          if-no-files-found: error
+
+  publish:
+    if: inputs.tag != ''
+    needs: build
+    runs-on: ${{ fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')['ci'] || vars.RSI_CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: builds
+          merge-multiple: true
+      # gh is not baked into the runner image.
+      - name: Install gh
+        run: command -v gh > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gh; }
+      - name: Attach the builds
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
+          gh release upload "$TAG" builds/* --clobber
