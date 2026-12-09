@@ -36,7 +36,7 @@ The shared actionlint workflow **checks drift** from this list: [policy](actionl
 | `ci-docker` | the job runs `docker` | yes |
 | `ci-docker-heavy` | it outgrows `ci-docker`'s store | yes |
 | `ci-heavy` | working set over 4 GiB | no |
-| `ci-e2e` | a browser suite against a Docker stack | yes |
+| `ci-e2e` | a browser suite, with or without Docker | yes |
 | `ci-urgent` | the job fixes or unblocks CI | no |
 
 **Start on `ci`**; move a job only on **evidence** from its HQ job page.
@@ -44,7 +44,7 @@ The shared actionlint workflow **checks drift** from this list: [policy](actionl
 - RAM p90 over 4 GiB: **`ci-heavy`**
 - Killed at `ci`'s limit: **fix the leak first**
 - Needs a Docker daemon: **`ci-docker`**
-- Browsers and Docker: **`ci-e2e`**, that job alone
+- Runs a browser suite: **`ci-e2e`**, that job alone
 - Only builds an image: **`ci` and node BuildKit**
 
 Every lane but `ci` has **few slots**: a long job there **queues every other repo**.
