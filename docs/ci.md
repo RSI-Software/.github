@@ -11,7 +11,7 @@ It meets this list beside the [actionlint](actionlint.md) and [PR title](pr-titl
 
 Every workflow that starts a runner pod:
 
-1. Repo variable **`RSI_CI_RUNNER=ci`**; a public repo needs none
+1. Private repos set **`RSI_CI_RUNNER=ci`**
 2. **One job**, with one checkout and one install
 3. The **smallest [lane](#lanes)** that fits
 4. **`timeout-minutes`** about **3× the job's p50**
@@ -224,9 +224,11 @@ A body-edit skip cancels a real run and its skipped check hides an earlier failu
 ```
 
 - The **top stack layer** runs for every layer
-- A **`paths`-filtered** workflow skips **drafts only**: GitHub filters each layer against the one below
+- **`paths`-filtered** workflows skip **drafts only**
 - **Push and dispatch** carry no `pull_request`, so **run**
 - **AND an existing `if:`**, in parentheses
+
+GitHub filters each stack layer against the one below it.
 
 ### Docs-only scope
 
@@ -261,9 +263,17 @@ A job on another lane skips without a pod:
 - **Tested docs are code**; narrow `docs`
 - **Shipped prompts** are **code** too
 - A **missing base or git error** runs all
-- A **moved base over-includes**; it fails open
 - A **`main` push** scopes from its previous head
 - **PR bots**, such as doccare, still run
+
+By default, PRs use the **event base**.
+If the target branch advances, that comparison can include unrelated changes and run extra checks.
+
+With **`pr-merge: 'true'`** and checkout **`fetch-depth: 2`**, a PR compares the tested merge with its first parent.
+The checkout must match the event SHA and have exactly two parents, with the PR head second.
+Native stacks still compare against the stack base to include lower layers.
+Pass the **`base` output** to later checks so they use the same comparison.
+An empty output means **run everything**.
 
 ### `runs-on`
 
