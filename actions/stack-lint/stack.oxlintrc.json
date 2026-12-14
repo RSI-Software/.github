@@ -9,6 +9,9 @@
   ],
   "rules": {
     "import/no-cycle": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
     "no-restricted-globals": ["error", { "name": "Bun", "message": "Off the app stack: use Node APIs (docs/app-stack.md)." }],
     "no-restricted-imports": [
       "error",
