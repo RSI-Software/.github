@@ -98,6 +98,11 @@
   reason: tags each changed piece since its last tag, any depth back
   issue: RSI-1411
 
+- repo: rsicode
+  rule: stack-lint
+  reason: an upstream fork, so it keeps upstream's lint, not RSI's stack rules
+  issue: RSI-2293
+
 - repo: t3code-rsi
   rule: shallow
   job: rsi-ci.yml/check
