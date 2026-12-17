@@ -182,29 +182,48 @@ class WorkflowTests(unittest.TestCase):
         self.env["GITHUB_REF"] = "refs/heads/feature"
         self.assertIn("only refs/heads/main", self.tag([], expected=2))
 
-    def build(self, push):
+    def build(self, push, no_cache="false", cache_export="", cache_from=""):
         self.env.update(IMAGE="shop", PUSH=push, TAG=SHA, CONTEXT="src", FILE="deploy/Dockerfile", TARGET="",
-                        BUILD_ARGS="K3S_DEPLOY_REVISION=r5\n\nCOMMIT=x\nMODE=prod", NO_CACHE="false")
+                        BUILD_ARGS="K3S_DEPLOY_REVISION=r5\n\nCOMMIT=x\nMODE=prod", NO_CACHE=no_cache,
+                        CACHE_EXPORT=cache_export, CACHE_FROM=cache_from)
         self.run_step("Build the image", path=ACTION)
         create = next(c["args"] for c in self.state["calls"] if c["args"][:2] == ["buildx", "create"])
         build = next(c["args"] for c in self.state["calls"] if c["args"][:2] == ["buildx", "build"])
         self.assertEqual(build[2:15], ["src", "--builder", create[3], "--file", "deploy/Dockerfile", "--platform",
                                        "linux/amd64", "--provenance=false", "--build-arg", "K3S_DEPLOY_REVISION=r5",
                                        "--build-arg", "COMMIT=x", "--build-arg"])
-        self.assertIn(f"type=registry,ref={REGISTRY}/shop:cache,registry.insecure=true", build)
         return create[-1], build
 
-    def test_build_pushes_the_tag_with_the_registry_cache(self):
+    def test_build_pushes_the_tag_without_routine_registry_cache_export(self):
         endpoint, build = self.build("true")
         ref = f"{REGISTRY}/shop"
         self.assertEqual(endpoint, "tcp://buildkitd-main.buildkit.svc.cluster.local:1234")
-        self.assertIn(f"type=registry,ref={ref}:cache,mode=min,image-manifest=true,oci-mediatypes=true,"
-                      "registry.insecure=true,ignore-error=true", build)
+        self.assertIn(f"type=registry,ref={ref}:cache,registry.insecure=true", build)
+        self.assertNotIn("--cache-to", build)
         self.assertIn(f"type=image,name={ref}:{SHA},push=true,registry.insecure=true", build)
         self.assertEqual((self.dir / "output").read_text().strip(), f"digest={DIGEST}")
 
+    def test_build_exports_registry_cache_only_when_requested_or_no_cache(self):
+        ref = f"{REGISTRY}/shop"
+        cache_to = (f"type=registry,ref={ref}:cache,mode=min,image-manifest=true,oci-mediatypes=true,"
+                    "registry.insecure=true,ignore-error=true")
+        _, explicit = self.build("true", cache_export="true")
+        self.assertIn(cache_to, explicit)
+        self.assertIn(f"type=registry,ref={ref}:cache,registry.insecure=true", explicit)
+
+        self.state["calls"] = []
+        _, refresh = self.build("true", no_cache="true")
+        self.assertIn("--no-cache", refresh)
+        self.assertNotIn("--cache-from", refresh)
+        self.assertIn(cache_to, refresh)
+
+    def test_build_can_opt_out_of_registry_cache_from(self):
+        _, build = self.build("true", cache_from="false")
+        self.assertNotIn("--cache-from", build)
+        self.assertNotIn("--cache-to", build)
+
     def test_build_without_push_writes_nothing_to_zot(self):
-        endpoint, build = self.build("false")
+        endpoint, build = self.build("false", cache_export="true")
         self.assertEqual(endpoint, "tcp://buildkitd-pr.buildkit.svc.cluster.local:1234")
         self.assertEqual(build[build.index("--output") + 1], "type=cacheonly")
         self.assertNotIn("--cache-to", build)
