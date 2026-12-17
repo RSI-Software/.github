@@ -26,12 +26,14 @@
 | `target` | last stage |
 | `build-args` | one `KEY=VALUE` per line |
 | `no-cache` | `false` |
+| `cache-export` | `false` |
+| `cache-from` | `true` |
 
 - **Push** builds on [`buildkitd-main`](https://github.com/RSI-Software/rsi/blob/main/infra/docs/rsi-k3s.md#buildkit)
 - **No push** builds on `buildkitd-pr`, **writes nothing to zot**
-- **Every build reads** `<image>:cache` from zot
-- **A push writes** it back, **min mode**
-- **Max mode** wrote ~20 GB a day (RSI-310)
+- **Local BuildKit cache** serves routine builds; **`cache-from`** reads `<image>:cache` for cold fallback unless `false` or `no-cache`
+- **Routine pushes skip** `--cache-to`; only `cache-export: true` or `no-cache: true` writes `<image>:cache` in **min mode**
+- Zot retention keeps `:cache` only while it stays among recent tags; seed it on weekly `no-cache` refreshes or explicit `cache-export: true` when cold failover speed matters
 - A **failed cache write** never fails the build
 - `digest` **output**: the pushed digest, or empty
 - **Push login** comes from ARC's `RSI_REGISTRY_CONFIG`

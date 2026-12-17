@@ -35,6 +35,14 @@ inputs:
     description: true builds every step afresh; a push still writes the zot cache
     required: false
     default: "false"
+  cache-export:
+    description: true exports <image>:cache to zot on push (min mode); no-cache pushes also export it
+    required: false
+    default: "false"
+  cache-from:
+    description: true reads <image>:cache from zot unless no-cache is true; false uses local BuildKit cache only
+    required: false
+    default: "true"
 
 outputs:
   digest:
@@ -56,6 +64,8 @@ runs:
         TARGET: ${{ inputs.target }}
         BUILD_ARGS: ${{ inputs.build-args }}
         NO_CACHE: ${{ inputs.no-cache }}
+        CACHE_EXPORT: ${{ inputs.cache-export }}
+        CACHE_FROM: ${{ inputs.cache-from }}
       run: |
         set -euo pipefail
         ref="192.168.1.231:5002/$IMAGE"
@@ -74,15 +84,22 @@ runs:
         while IFS= read -r pair; do
           if [[ -n "$pair" ]]; then args+=(--build-arg "$pair"); fi
         done <<<"$BUILD_ARGS"
-        if [[ "$NO_CACHE" == true ]]; then args+=(--no-cache); fi
-        args+=(--cache-from "type=registry,ref=$ref:cache,registry.insecure=true")
+        cache_export="${CACHE_EXPORT:-false}"
+        cache_from="${CACHE_FROM:-true}"
+        if [[ "$NO_CACHE" == true ]]; then
+          args+=(--no-cache)
+        elif [[ "$cache_from" == true ]]; then
+          args+=(--cache-from "type=registry,ref=$ref:cache,registry.insecure=true")
+        fi
         # Pushes build on buildkitd-main, everything else on buildkitd-pr: infra/docs/rsi-k3s.md#buildkit.
         if [[ "$PUSH" == true ]]; then
           if [[ -z "$TAG" ]]; then echo "::error::push needs a tag"; exit 2; fi
           cache="main"
-          # Min mode: max wrote ~20 GB/day of builder-stage layers to zot (RSI-310). A failed export never fails the build.
-          args+=(--cache-to "type=registry,ref=$ref:cache,mode=min,image-manifest=true,oci-mediatypes=true,registry.insecure=true,ignore-error=true"
-            --output "type=image,name=$ref:$TAG,push=true,registry.insecure=true")
+          # Routine pushes rely on the single local BuildKit daemon cache; only explicit or no-cache pushes export :cache to zot.
+          if [[ "$cache_export" == true || "$NO_CACHE" == true ]]; then
+            args+=(--cache-to "type=registry,ref=$ref:cache,mode=min,image-manifest=true,oci-mediatypes=true,registry.insecure=true,ignore-error=true")
+          fi
+          args+=(--output "type=image,name=$ref:$TAG,push=true,registry.insecure=true")
         else
           cache="pr"
           args+=(--output type=cacheonly)

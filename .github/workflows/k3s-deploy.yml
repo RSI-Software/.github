@@ -4,7 +4,7 @@
 # the commit, which k3s-hq admits only if the source's last pass ran them. A pull request only
 # builds: no tag, no push, no release. No buildah, kubectl or kubeconfig. Callers and contract: docs/k3s-deploy.md.
 #
-# Builds run the shared image build (actions/image-build), one leg per image: zot layer cache, min mode.
+# Builds run the shared image build (actions/image-build), one leg per image: local BuildKit cache, optional zot cache export.
 # Any ARC job can push zot; what runs is the digest this run built and k3s-hq pins.
 name: k3s deploy
 
@@ -18,7 +18,7 @@ on:
       images:
         description: >-
           JSON array of images to build, or with source to promote, e.g.
-          [{"repository": "render-api", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=..."}].
+          [{"repository": "render-api", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=...", "cache-export": "false", "cache-from": "true"}].
           On main each pushes as 192.168.1.231:5002/<repository>:<commit>; repository carries no tag.
           A main build also gets build-arg K3S_DEPLOY_REVISION=<revision tag>, before its own build-args.
         required: true
@@ -193,6 +193,8 @@ jobs:
           tag: ${{ github.sha }}
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
+          cache-export: ${{ matrix['cache-export'] }}
+          cache-from: ${{ matrix['cache-from'] }}
           build-args: |
             ${{ needs.tag.outputs.revision && format('K3S_DEPLOY_REVISION={0}', needs.tag.outputs.revision) || '' }}
             ${{ matrix['build-args'] }}
