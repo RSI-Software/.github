@@ -260,10 +260,14 @@ class WorkflowTests(unittest.TestCase):
         (self.dir / "registry/config.json").write_text("{}")
         self.assertIn("has no 192.168.1.231:5002 login", self.run_step("Resolve the promoted images", 1))
 
-    def render(self, manifests, expected=0):
+    def render(self, manifests, expected=0, built=None):
         self.env["MANIFESTS"] = textwrap.dedent(manifests)
         (self.dir / "k3s-built").mkdir(exist_ok=True)
-        (self.dir / "k3s-built/0.jsonl").write_text(json.dumps({"repository": "shop", "digest": DIGEST}))
+        for existing in (self.dir / "k3s-built").glob("*.jsonl"):
+            existing.unlink()
+        items = [{"repository": "shop", "digest": DIGEST}] if built is None else built
+        for idx, item in enumerate(items):
+            (self.dir / f"k3s-built/{idx}.jsonl").write_text(json.dumps(item))
         return self.run_step("Render the manifests", expected)
 
     def body(self):
@@ -295,6 +299,100 @@ class WorkflowTests(unittest.TestCase):
         spec = body["objects"][0]["spec"]["template"]["spec"]
         self.assertEqual([c["image"] for c in spec["initContainers"] + spec["containers"]],
                          [f"{REGISTRY}/shop@{DIGEST}", f"{REGISTRY}/shop@{DIGEST}", pinned])
+
+    def test_render_pins_volume_image_references_by_digest(self):
+        assets_digest = "sha256:" + "f" * 64
+        pinned_volume = f"{REGISTRY}/rsi/cli@sha256:" + "e" * 64
+        foreign = "ghcr.io/shop@sha256:" + "1" * 64
+        zot_library = f"{REGISTRY}/library/shop@sha256:" + "2" * 64
+        bare_library = "library/shop@sha256:" + "3" * 64
+        out = self.render(f"""
+            cat > "$K3S_DEPLOY_OUT/web.yaml" <<YAML
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata: {{name: web}}
+            spec:
+              template:
+                spec:
+                  containers:
+                    - {{name: web, image: {REGISTRY}/shop}}
+                    - {{name: ext, image: {foreign}}}
+                    - {{name: lib, image: {zot_library}}}
+                  volumes:
+                    - name: tmp
+                      emptyDir: {{}}
+                    - name: desktop
+                      image:
+                        reference: {REGISTRY}/infra/rsibot-desktop:old
+                        pullPolicy: IfNotPresent
+                    - name: desktop-bare
+                      image:
+                        reference: infra/rsibot-desktop
+                    - name: cli
+                      image:
+                        reference: {pinned_volume}
+                    - name: foreign-vol
+                      image:
+                        reference: {foreign}
+                    - name: zot-library-vol
+                      image:
+                        reference: {zot_library}
+                    - name: bare-library-vol
+                      image:
+                        reference: {bare_library}
+            YAML
+        """, built=[
+            {"repository": "shop", "digest": DIGEST},
+            {"repository": "infra/rsibot-desktop", "digest": assets_digest},
+        ])
+        self.assertNotIn("::warning::no manifest runs", out)
+        spec = self.body()["objects"][0]["spec"]["template"]["spec"]
+        self.assertEqual(
+            [c["image"] for c in spec["containers"]],
+            [f"{REGISTRY}/shop@{DIGEST}", foreign, zot_library],
+        )
+        volumes = spec["volumes"]
+        self.assertEqual(volumes[0], {"name": "tmp", "emptyDir": {}})
+        self.assertEqual(volumes[1], {
+            "name": "desktop",
+            "image": {
+                "reference": f"{REGISTRY}/infra/rsibot-desktop@{assets_digest}",
+                "pullPolicy": "IfNotPresent",
+            },
+        })
+        self.assertEqual(volumes[2], {
+            "name": "desktop-bare",
+            "image": {"reference": f"{REGISTRY}/infra/rsibot-desktop@{assets_digest}"},
+        })
+        self.assertEqual(volumes[3], {"name": "cli", "image": {"reference": pinned_volume}})
+        self.assertEqual(volumes[4], {"name": "foreign-vol", "image": {"reference": foreign}})
+        self.assertEqual(volumes[5], {"name": "zot-library-vol", "image": {"reference": zot_library}})
+        self.assertEqual(volumes[6], {"name": "bare-library-vol", "image": {"reference": bare_library}})
+
+    def test_render_pins_explicitly_configured_image_alias_without_touching_unconfigured_hosts(self):
+        foreign = "ghcr.io/shop@sha256:" + "1" * 64
+        zot_library = f"{REGISTRY}/library/shop@sha256:" + "2" * 64
+        self.env["IMAGES"] = json.dumps([{"repository": "docker.io/library/shop"}])
+        out = self.render(f"""
+            cat > "$K3S_DEPLOY_OUT/web.yaml" <<YAML
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata: {{name: web}}
+            spec:
+              template:
+                spec:
+                  containers:
+                    - {{name: aliased, image: docker.io/library/shop:v1}}
+                    - {{name: ext, image: {foreign}}}
+                    - {{name: lib, image: {zot_library}}}
+            YAML
+        """)
+        self.assertNotIn("::warning::no manifest runs", out)
+        containers = self.body()["objects"][0]["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(
+            [c["image"] for c in containers],
+            [f"{REGISTRY}/shop@{DIGEST}", foreign, zot_library],
+        )
 
     def test_render_refuses_no_manifests_and_warns_on_unused_builds(self):
         self.assertIn("wrote no manifests", self.render("true", 1))
