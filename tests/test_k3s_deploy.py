@@ -229,6 +229,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("--cache-to", build)
         self.assertFalse((self.dir / "output").exists())
 
+    def test_k3s_deploy_forwards_optional_cache_flags_from_matrix(self):
+        workflow_text = WORKFLOW.read_text()
+        self.assertIn("cache-export: ${{ matrix['cache-export'] }}", workflow_text)
+        self.assertIn("cache-from: ${{ matrix['cache-from'] }}", workflow_text)
+        # Omitted matrix keys arrive as empty strings and must resolve to action defaults (export=false, from=true).
+        _, omitted = self.build("true", cache_export="", cache_from="")
+        self.assertIn(f"type=registry,ref={REGISTRY}/shop:cache,registry.insecure=true", omitted)
+        self.assertNotIn("--cache-to", omitted)
+        self.state["calls"] = []
+        _, explicit_false_true = self.build("true", cache_export="true", cache_from="false")
+        self.assertNotIn("--cache-from", explicit_false_true)
+        self.assertIn("--cache-to", explicit_false_true)
+
     def test_promote_resolves_the_commit_digest_without_a_build(self):
         (self.dir / "registry/config.json").write_text(json.dumps({"auths": {REGISTRY: {"auth": "Y2k6cHc="}}}))
         self.env["SOURCE"] = "shop-staging"

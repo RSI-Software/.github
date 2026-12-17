@@ -33,6 +33,7 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 
 - `app` is a **k3s-hq record** the caller owns
 - `prefix` sets the **tag namespace**, default `r`
+- Each `images` item takes optional **`cache-export`** and **`cache-from`**, defaulting per [image build](image-build.md)
 - `revision` **output**: the tag, e.g. `r12`
 - **`K3S_DEPLOY_REVISION`** holds the **full tag**
 - It reaches the **build-arg** and **manifests env**

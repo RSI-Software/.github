@@ -18,7 +18,7 @@ on:
       images:
         description: >-
           JSON array of images to build, or with source to promote, e.g.
-          [{"repository": "render-api", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=..."}].
+          [{"repository": "render-api", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=...", "cache-export": "false", "cache-from": "true"}].
           On main each pushes as 192.168.1.231:5002/<repository>:<commit>; repository carries no tag.
           A main build also gets build-arg K3S_DEPLOY_REVISION=<revision tag>, before its own build-args.
         required: true
