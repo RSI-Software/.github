@@ -41,6 +41,7 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 - A **PR run** builds each image, **pushes nothing**
 - The caller takes **`workflow_dispatch`**
 - **Pin a full SHA**; k3s-hq admits SHA or main
+- **Pins** container `image` and OCI volume `image.reference`
 - **Other images by digest**, or k3s-hq refuses
 
 ## Promote

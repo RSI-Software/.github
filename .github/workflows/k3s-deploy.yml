@@ -292,25 +292,35 @@ jobs:
           rm -rf "$out" && mkdir -p "$out"
           K3S_DEPLOY_OUT="$out" K3S_DEPLOY_SHA="$SHA" bash -euo pipefail -c "$MANIFESTS"
           K3S_DEPLOY_OUT="$out" bun run - <<'TS'
-          const { APP, SOURCE, REGISTRY, RUNNER_TEMP, K3S_DEPLOY_OUT } = process.env as Record<string, string>;
+          const { APP, SOURCE, REGISTRY, RUNNER_TEMP, K3S_DEPLOY_OUT, IMAGES } = process.env as Record<string, string>;
           const fail = (message: string): never => {
             console.log(`::error::${message}`);
             process.exit(1);
           };
-          /** A ref's repository, without registry host, tag, digest or `library/`. */
-          const repository = (ref: string) =>
-            ref
-              .replace(/@.*$/, "")
-              .replace(/:[^:/]*$/, "")
-              .replace(/^([^/]*[.:][^/]*|localhost)\//, "")
-              .replace(/^library\//, "");
+          const normalize = (name: string) =>
+            name.replace(/^([^/]*[.:][^/]*|localhost)\//, "").replace(/^library\//, "");
           const built = new Map<string, string>();
           const lines = [...new Bun.Glob("*.jsonl").scanSync(`${RUNNER_TEMP}/k3s-built`)].map((f) => Bun.file(`${RUNNER_TEMP}/k3s-built/${f}`).text());
           for (const line of (await Promise.all(lines)).join("\n").split("\n")) {
             if (!line) continue;
             const { repository: name, digest } = JSON.parse(line);
-            built.set(repository(name), `${REGISTRY}/${name}@${digest}`);
+            built.set(name, `${REGISTRY}/${name}@${digest}`);
           }
+          // Explicit configured aliases (e.g. `docker.io/library/shop`) also match their normalized build.
+          const aliases = new Map<string, string>();
+          for (const item of IMAGES ? (JSON.parse(IMAGES) as { repository: string }[]) : []) {
+            const ref = built.get(normalize(item.repository));
+            if (ref) aliases.set(item.repository, ref);
+          }
+          /** A manifest ref's built digest: an explicit `images` alias, bare `<repo>`, or `$REGISTRY/<repo>`, keeping `library/` distinct. */
+          const match = (ref: string) => {
+            const bare = ref.replace(/@.*$/, "").replace(/:[^:/]*$/, "");
+            const alias = aliases.get(bare);
+            if (alias) return alias;
+            const hosted = /^([^/]*[.:][^/]*|localhost)\/(.*)$/.exec(bare);
+            if (hosted) return hosted[1] === REGISTRY ? built.get(hosted[2]) : undefined;
+            return built.get(bare);
+          };
           const objects: Record<string, any>[] = [];
           const files = [...new Bun.Glob("**/*.{yaml,yml,json}").scanSync(K3S_DEPLOY_OUT)].sort();
           for (const file of files) {
@@ -328,10 +338,19 @@ jobs:
             if (typeof node !== "object" || node === null) return;
             const object = node as Record<string, unknown>;
             if (typeof object.image === "string") {
-              const ref = built.get(repository(object.image));
+              const ref = match(object.image);
               if (ref) {
                 object.image = ref;
                 used.add(ref);
+              }
+            } else if (typeof object.image === "object" && object.image !== null && !Array.isArray(object.image)) {
+              const volume = object.image as Record<string, unknown>;
+              if (typeof volume.reference === "string") {
+                const ref = match(volume.reference);
+                if (ref) {
+                  volume.reference = ref;
+                  used.add(ref);
+                }
               }
             }
             Object.values(object).forEach(pin);
