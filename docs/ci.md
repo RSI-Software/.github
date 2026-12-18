@@ -138,7 +138,7 @@ Skip work a change cannot affect, but keep one check that succeeds.
 | Newer PR push | cancel the superseded run | freed mid-run |
 | Draft PR | every job: job `if:` | none |
 | Lower stack layer | code jobs: job `if:` | none |
-| PR title or body edit | job `if:` on `changes.base` | none |
+| PR title or body edit | no `edited` in CI types | none |
 | `work/*` PR | heavy jobs: job `if:` on base | fast gate only |
 | Docs only, one job | step `if:` on scope | one, no toolchain |
 | Docs only, several jobs | gate job, job `if:` on scope | gate only |
@@ -196,30 +196,50 @@ A `runner` dispatch input, first in every `runs-on`, lets [`ci:bench`](https://g
 ```yaml
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-edit' || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
 - **`ready_for_review` reruns** draft-skipped jobs
-- **`edited` runs** only on a **base retarget**
-- A title or body edit runs in its **own group**
+- **No `edited`**, as title lint runs elsewhere
 - The **workflow name** blocks **cross-workflow cancels**
 - A **`main` push** never **cancels**
 
-Every job adds the edit filter to its `if:`, so an edit starts no pod:
+A job that reads the title or body keeps `edited`, unfiltered.
+A body-edit skip cancels a real run and its skipped check hides an earlier failure.
+
+### Retarget
+
+A **base change** reruns CI from its own caller, `.github/workflows/ci-retarget.yml`:
 
 ```yaml
-      (github.event.action != 'edited' || github.event.changes.base != null) &&
+name: CI retarget
+
+on:
+  pull_request:
+    types: [edited]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.changes.base != null
+    uses: ./.github/workflows/ci.yml
 ```
 
-- **Retarget to `main`** reruns the full CI
-- In the PR's group, an edit **cancels a real run**
-- **Title or body readers** keep `edited` unfiltered
+- CI adds **`workflow_call:`** to its triggers
+- **Grant every permission** CI's jobs request
+- A **title or body edit** skips with **no pod**
+- Its skipped check **never hides CI's** checks
+- **Retarget to `main`** runs the heavy jobs
 
 ### Draft and stack skip
 
@@ -252,10 +272,9 @@ A PR into `work/*` keeps the **fast static gate** and skips **heavy jobs**: serv
 - **Match `work/`**, never `!= 'main'`
 - So **`gh stack` layers** keep full CI
 - **AND an existing `if:`**, in parentheses
-- [**Docs-only scope**](#docs-only-scope) compares with the `work/*` base
 - **Push and dispatch** have no base, so **run**
 - The **slice PR to `main`** runs everything
-- A **retarget to `main`** reruns the heavy jobs
+- [**Docs-only scope**](#docs-only-scope) compares with the `work/*` base
 
 ### Docs-only scope
 

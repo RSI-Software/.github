@@ -151,8 +151,7 @@ jobs:
           const pr = (pull_request) => ({ vars, github: { event_name: "pull_request", ref: "refs/pull/1/merge", event: { action: "synchronize", pull_request } } });
           const DRAFT = pr({ draft: true, stack: null });
           const LOWER = pr({ draft: false, stack: { position: 1, size: 2 } });
-          const SYNC = pr({ draft: false, stack: null });
-          const EDIT = { ...SYNC, github: { ...SYNC.github, event: { action: "edited", changes: { body: { from: "" } }, pull_request: { draft: false, stack: null } } } };
+          const EDIT = { vars, github: { event_name: "pull_request", ref: "refs/pull/1/merge", base_ref: "main", event: { action: "edited", changes: { body: { from: "" } }, pull_request: { draft: false, stack: null, base: { ref: "main" } } } } };
           const MAIN = { vars, github: { event_name: "push", ref: "refs/heads/main", ref_name: "main", event: {} } };
 
           const dir = ".github/workflows";
@@ -264,10 +263,11 @@ jobs:
             }
             for (const ids of Object.values(lanes)) if (ids.length > 1)
               report("one-job", wf, lineOf(wf, ids[1]), `${ids.join(", ")} each install on one lane; split a job only for a different lane`);
-            // 5. No edited trigger unless the workflow reads the title or body, or a body edit starts no job in its own group
-            const group = (ctx) => String(wf.doc.concurrency?.group ?? wf.doc.concurrency ?? "").replace(/\$\{\{([\s\S]*?)\}\}/g, (_, e) => evaluate(e, ctx) ?? "");
-            const editSkips = () => { try { return Object.keys(wf.jobs).every((id) => !runs(wf, id, EDIT)) && (!wf.doc.concurrency || group(EDIT) !== group(SYNC)); } catch { return false; } };
-            if ([].concat(wf.on.pull_request?.types ?? []).includes("edited") && !readsTitleOrBody(wf) && !editSkips())
+            // 5. No edited trigger unless the workflow reads the title or body, or runs only on edits and a body edit starts no job:
+            // an edit run in a CI workflow posts skipped checks that read as done.
+            const types = [].concat(wf.on.pull_request?.types ?? []);
+            const retargetOnly = () => { try { return types.length === 1 && Object.keys(wf.jobs).every((id) => !runs(wf, id, EDIT)); } catch { return false; } };
+            if (types.includes("edited") && !readsTitleOrBody(wf) && !retargetOnly())
               report("no-edited", wf, 1, "pull_request types include edited; a body edit cancels or skips a real run");
             // 8. Title lint runs on title events: a push keeps the title, so no synchronize, named or default
             const pull_request = wf.on.pull_request;

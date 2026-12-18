@@ -1,12 +1,14 @@
 # Org starter: docs/ci.md in one job. Needs repo variable RSI_CI_RUNNER=ci and
-# the actionlint and PR title callers.
+# the actionlint, PR title and retarget callers.
 name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # The retarget caller reruns CI when a PR's base changes: docs/ci.md#retarget.
+  workflow_call:
   workflow_dispatch:
     inputs:
       runner:
@@ -14,8 +16,7 @@ on:
         type: string
 
 concurrency:
-  # A title or body edit runs in its own group, so it never cancels a real run.
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-edit' || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -26,7 +27,6 @@ jobs:
   verify:
     if: >-
       !github.event.pull_request.draft &&
-      (github.event.action != 'edited' || github.event.changes.base != null) &&
       (github.event.pull_request.stack == null ||
        github.event.pull_request.stack.position == github.event.pull_request.stack.size)
     runs-on: ${{ inputs.runner || fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')['ci'] || vars.RSI_CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
