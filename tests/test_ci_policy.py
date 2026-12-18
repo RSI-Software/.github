@@ -126,6 +126,16 @@ class CiPolicy(unittest.TestCase):
             out = policy({**ALIGNED, "body.yml": body(read)})[1]
             self.assertEqual("ci-policy no-edited" in out, flagged, out)
 
+    def test_edited_for_a_base_retarget_skips_body_edits_in_their_own_group(self):
+        gate = "github.event.action != 'edited' || github.event.changes.base != null"
+        own = "ci-${{ github.event.action == 'edited' && github.event.changes.base == null && 'edit' || '' }}"
+        def retarget(cond, group):
+            job = {"if": f"!github.event.pull_request.draft && ({cond})", "runs-on": "${{ vars.RSI_CI_RUNNER }}", "timeout-minutes": 5, "steps": [{"run": "true"}]}
+            return {"on": {"pull_request": {"types": ["opened", "edited"]}}, "concurrency": {"group": group}, "jobs": {"verify": job}}
+        for cond, group, flagged in ((gate, own, False), (gate, "ci", True), ("true", own, True)):
+            out = policy({**ALIGNED, "retarget.yml": retarget(cond, group)})[1]
+            self.assertEqual("ci-policy no-edited" in out, flagged, out)
+
     def test_public_repository_skips_runner_variable_and_free_hosted_runners(self):
         # Standard GitHub-hosted runners are free on public repositories; other labels, such as larger runners, bill them anyway.
         job = lambda runs_on: {"runs-on": runs_on, "timeout-minutes": 5, "steps": [{"run": "true"}]}

@@ -138,7 +138,8 @@ Skip work a change cannot affect, but keep one check that succeeds.
 | Newer PR push | cancel the superseded run | freed mid-run |
 | Draft PR | every job: job `if:` | none |
 | Lower stack layer | code jobs: job `if:` | none |
-| PR title or body edit | no `edited` in CI types | none |
+| PR title or body edit | job `if:` on `changes.base` | none |
+| `work/*` PR | heavy jobs: job `if:` on base | fast gate only |
 | Docs only, one job | step `if:` on scope | one, no toolchain |
 | Docs only, several jobs | gate job, job `if:` on scope | gate only |
 
@@ -195,22 +196,30 @@ A `runner` dispatch input, first in every `runs-on`, lets [`ci:bench`](https://g
 ```yaml
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-edit' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
 - **`ready_for_review` reruns** draft-skipped jobs
-- **No `edited`**, as title lint runs elsewhere
+- **`edited` runs** only on a **base retarget**
+- A title or body edit runs in its **own group**
 - The **workflow name** blocks **cross-workflow cancels**
 - A **`main` push** never **cancels**
 
-A job that reads the title or body keeps `edited`, unfiltered.
-A body-edit skip cancels a real run and its skipped check hides an earlier failure.
+Every job adds the edit filter to its `if:`, so an edit starts no pod:
+
+```yaml
+      (github.event.action != 'edited' || github.event.changes.base != null) &&
+```
+
+- **Retarget to `main`** reruns the full CI
+- In the PR's group, an edit **cancels a real run**
+- **Title or body readers** keep `edited` unfiltered
 
 ### Draft and stack skip
 
@@ -229,6 +238,24 @@ A body-edit skip cancels a real run and its skipped check hides an earlier failu
 - **AND an existing `if:`**, in parentheses
 
 GitHub filters each stack layer against the one below it.
+
+### Working branches
+
+Coupled pieces merge into a **`work/<slice>`** branch; one PR then lands the slice on `main`.
+A PR into `work/*` keeps the **fast static gate** and skips **heavy jobs**: service stack, e2e, images.
+
+```yaml
+  e2e:
+    if: ${{ !startsWith(github.event.pull_request.base.ref, 'work/') }}
+```
+
+- **Match `work/`**, never `!= 'main'`
+- So **`gh stack` layers** keep full CI
+- **AND an existing `if:`**, in parentheses
+- [**Docs-only scope**](#docs-only-scope) compares with the `work/*` base
+- **Push and dispatch** have no base, so **run**
+- The **slice PR to `main`** runs everything
+- A **retarget to `main`** reruns the heavy jobs
 
 ### Docs-only scope
 
