@@ -126,6 +126,15 @@ class CiPolicy(unittest.TestCase):
             out = policy({**ALIGNED, "body.yml": body(read)})[1]
             self.assertEqual("ci-policy no-edited" in out, flagged, out)
 
+    def test_edited_alone_may_rerun_ci_on_a_base_retarget(self):
+        gate = "!github.event.pull_request.draft && github.event.changes.base != null"
+        def retarget(types, cond):
+            return {"on": {"pull_request": {"types": types}}, "jobs": {"ci": {"if": cond, "uses": "./.github/workflows/ci.yml"}}}
+        for types, cond, flagged in ((["edited"], gate, False), (["edited"], "!github.event.pull_request.draft", True),
+                                     (["edited"], "github.base_ref == 'main'", True), (["opened", "edited"], gate, True)):
+            out = policy({**ALIGNED, "retarget.yml": retarget(types, cond)})[1]
+            self.assertEqual("ci-policy no-edited" in out, flagged, (types, cond, out))
+
     def test_public_repository_skips_runner_variable_and_free_hosted_runners(self):
         # Standard GitHub-hosted runners are free on public repositories; other labels, such as larger runners, bill them anyway.
         job = lambda runs_on: {"runs-on": runs_on, "timeout-minutes": 5, "steps": [{"run": "true"}]}

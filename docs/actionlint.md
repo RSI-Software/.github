@@ -71,7 +71,7 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 | `hosted` | 3 | GitHub-hosted; public repos skip standard runners |
 | `host` | 3 | outside rsi-k3s |
 | `timeout` | 4 | a job lacks `timeout-minutes` |
-| `no-edited` | 5 | `edited` without a title or body read |
+| `no-edited` | 5 | `edited` with other types, or a body edit runs a job |
 | `main-cancel` | 5 | a `main` push cancels |
 | `skip-draft-stack` | 5 | a draft, or unfiltered lower layer, starts a pod |
 | `shallow` | 7 | `fetch-depth: 0` or `--unshallow` |

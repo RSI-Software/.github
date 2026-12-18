@@ -1,5 +1,5 @@
 # Org starter: docs/ci.md in one job. Needs repo variable RSI_CI_RUNNER=ci and
-# the actionlint and PR title callers.
+# the actionlint, PR title and retarget callers.
 name: CI
 
 on:
@@ -7,6 +7,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # The retarget caller reruns CI when a PR's base changes: docs/ci.md#retarget.
+  workflow_call:
   workflow_dispatch:
     inputs:
       runner:
@@ -21,6 +23,7 @@ permissions:
   contents: read
 
 jobs:
+  # Heavy jobs, such as e2e or images, skip work/* PRs: docs/ci.md#working-branches.
   verify:
     if: >-
       !github.event.pull_request.draft &&

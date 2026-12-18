@@ -139,6 +139,7 @@ Skip work a change cannot affect, but keep one check that succeeds.
 | Draft PR | every job: job `if:` | none |
 | Lower stack layer | code jobs: job `if:` | none |
 | PR title or body edit | no `edited` in CI types | none |
+| `work/*` PR | heavy jobs: job `if:` on base | fast gate only |
 | Docs only, one job | step `if:` on scope | one, no toolchain |
 | Docs only, several jobs | gate job, job `if:` on scope | gate only |
 
@@ -212,6 +213,34 @@ concurrency:
 A job that reads the title or body keeps `edited`, unfiltered.
 A body-edit skip cancels a real run and its skipped check hides an earlier failure.
 
+### Retarget
+
+A **base change** reruns CI from its own caller, `.github/workflows/ci-retarget.yml`:
+
+```yaml
+name: CI retarget
+
+on:
+  pull_request:
+    types: [edited]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.changes.base != null
+    uses: ./.github/workflows/ci.yml
+```
+
+- CI adds **`workflow_call:`** to its triggers
+- **Grant every permission** CI's jobs request
+- A **title or body edit** skips with **no pod**
+- Its skipped check **never hides CI's** checks
+- **Retarget to `main`** runs the heavy jobs
+
 ### Draft and stack skip
 
 ```yaml
@@ -229,6 +258,23 @@ A body-edit skip cancels a real run and its skipped check hides an earlier failu
 - **AND an existing `if:`**, in parentheses
 
 GitHub filters each stack layer against the one below it.
+
+### Working branches
+
+Coupled pieces merge into a **`work/<slice>`** branch; one PR then lands the slice on `main`.
+A PR into `work/*` keeps the **fast static gate** and skips **heavy jobs**: service stack, e2e, images.
+
+```yaml
+  e2e:
+    if: ${{ !startsWith(github.event.pull_request.base.ref, 'work/') }}
+```
+
+- **Match `work/`**, never `!= 'main'`
+- So **`gh stack` layers** keep full CI
+- **AND an existing `if:`**, in parentheses
+- **Push and dispatch** have no base, so **run**
+- The **slice PR to `main`** runs everything
+- [**Docs-only scope**](#docs-only-scope) compares with the `work/*` base
 
 ### Docs-only scope
 
