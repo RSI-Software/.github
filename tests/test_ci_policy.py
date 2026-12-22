@@ -48,10 +48,10 @@ DRIFTED = {
 RULES = {"runner-var", "one-job", "lane", "hosted", "host", "timeout", "no-edited", "main-cancel",
          "skip-draft-stack", "shallow", "pr-title", "commitlint", "actionlint",
          "stack-lint", "k3s-pin"}
-PROMOTED = {"runner-var", "timeout", "no-edited"}
+PROMOTED = {"timeout", "no-edited"}
 
 
-def policy(workflows, runner="ci", exceptions=(), states=(), visibility="private"):
+def policy(workflows, runner="ci", exceptions=(), states=(), visibility="private", event="pull_request"):
     """Run the policy; states maps file to API state, and None serves an API error."""
     class Api(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -74,7 +74,7 @@ def policy(workflows, runner="ci", exceptions=(), states=(), visibility="private
         script.write_text(SCRIPT)
         (root / "exceptions.yml").write_text(json.dumps(list(exceptions)))
         (root / "state.js").write_text(STATE)
-        env = {"PATH": os.environ["PATH"], "RSI_CI_RUNNER": runner, "REPOSITORY_VISIBILITY": visibility, "GITHUB_REPOSITORY": "RSI-Software/example",
+        env = {"PATH": os.environ["PATH"], "RSI_CI_RUNNER": runner, "GITHUB_EVENT_NAME": event, "REPOSITORY_VISIBILITY": visibility, "GITHUB_REPOSITORY": "RSI-Software/example",
                "CI_POLICY_EXCEPTIONS": (root / "exceptions.yml").as_uri(), "RUNNER_TEMP": directory,
                "GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}"}
         state = subprocess.run(["bun", str(root / "state.js"), str(root / "disabled-workflows")], cwd=root, env=env, capture_output=True, text=True)
@@ -90,10 +90,11 @@ class CiPolicy(unittest.TestCase):
 
     def test_each_rule_flags_drift_and_only_promoted_rules_fail(self):
         # actionlint.yml quotes each written exception in its hints; quotes never waive a rule.
-        code, out = policy({**DRIFTED, "actionlint.yml": WORKFLOW}, runner="")
-        found = lambda level: set(re.findall(rf"^::{level}.*title=ci-policy ([\w-]+)::", out, re.M))
-        self.assertEqual((code, found("error")), (2, PROMOTED), out)
-        self.assertEqual(found("warning") | found("error"), RULES, out)
+        for event, promoted in (("pull_request", PROMOTED), ("push", PROMOTED), ("schedule", PROMOTED | {"runner-var"})):
+            code, out = policy({**DRIFTED, "actionlint.yml": WORKFLOW}, runner="", event=event)
+            found = lambda level: set(re.findall(rf"^::{level}.*title=ci-policy ([\w-]+)::", out, re.M))
+            self.assertEqual((code, found("error")), (2, promoted), out)
+            self.assertEqual(found("warning") | found("error"), RULES, out)
 
     def test_title_caller_on_push_warns(self):
         for types in (["opened", "synchronize"], None):

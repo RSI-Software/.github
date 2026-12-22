@@ -21,7 +21,7 @@ Each repository calls it from its own file, never a job in `ci.yml`.
 
 - Lives at **`.github/workflows/actionlint.yml`**
 - Triggers on **workflow file changes**
-- Runs **weekly**, so **new rules** reach it unedited
+- Runs **daily**, so **new rules** reach it unedited
 - **`ready_for_review`** runs a draft-skipped lint
 - **Never** a **required check**
 - Pushes on the **default branch**
@@ -36,7 +36,7 @@ on:
     branches: [main]
     paths: [.github/workflows/**, .github/actionlint.yaml]
   schedule:
-    - cron: "17 19 * * 0" # Monday morning, NZ time
+    - cron: "17 19 * * *" # each morning, NZ time
 permissions: {}
 jobs:
   actionlint:
@@ -86,11 +86,12 @@ It reads parsed workflows and **evaluates job `if:` and `cancel-in-progress`** u
 A rule **warns** until **every caller passes it**, then **joins `FAIL`**.
 
 - **Fails** only on a rule in `FAIL`
+- `runner-var` fails **only the scheduled run**
 - `k3s-pin` **never fails**: it reads the GitHub API
 - `actionlint` **never fails**: a caller can't lack itself
 - **A crash** never fails a caller
 - The **script** holds **`FAIL`** and the k3s pin floor
-- A **red weekly run** alerts like a red `main` deploy
+- A **red scheduled run** alerts like a red `main` deploy
 
 ## Exceptions
 
