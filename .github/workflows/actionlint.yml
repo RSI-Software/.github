@@ -95,7 +95,9 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/ci-policy.js" <<'JS'
           const fs = require("node:fs");
-          const FAIL = new Set(["no-edited", "route", "runner-var", "timeout"]); // rule ids that fail instead of warn
+          const FAIL = new Set(["no-edited", "route", "timeout"]); // rule ids that fail instead of warn
+          // The variable is a repository setting that no diff changes, so only the scheduled run fails on it.
+          if (process.env.GITHUB_EVENT_NAME === "schedule") FAIL.add("runner-var");
           const K3S_MIN = "fdbf1c9e73dd98c410c7c66bbf9a41f1d6727cd9"; // minimum k3s-deploy pin: rsi#1198
           const SELF = process.env.GITHUB_REPOSITORY === "RSI-Software/.github";
           // The org exception list waives a rule for one repo, or for one job when an entry names it; a waived finding is a notice and never fails.
