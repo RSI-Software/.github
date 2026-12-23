@@ -20,6 +20,24 @@
   reason: k3s-deploy needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
   issue: RSI-889
 
+- repo: .github
+  rule: lane
+  job: k3s-preview.yml/build
+  reason: k3s-preview needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
+  issue: RSI-2898
+
+- repo: .github
+  rule: lane
+  job: k3s-preview.yml/post
+  reason: k3s-preview needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
+  issue: RSI-2898
+
+- repo: .github
+  rule: lane
+  job: k3s-preview.yml/remove
+  reason: k3s-preview needs the LAN (zot, BuildKit, k3s.rsi.nz), so never overflows
+  issue: RSI-2898
+
 - repo: bops
   rule: host
   job: release.yml/verify-hosted

@@ -1,0 +1,69 @@
+# Post a rendered body to k3s-hq with this job's OIDC token and follow the reply to its result.
+# Used by k3s-deploy.yml (releases) and k3s-preview.yml (previews); k3s-hq checks which workflow signed the token.
+name: k3s post
+description: Post $RUNNER_TEMP/k3s-release.json to k3s-hq; red on any result but released
+
+inputs:
+  app:
+    description: k3s-hq app record name
+    required: true
+  route:
+    description: releases or previews
+    required: true
+  source:
+    description: The record a promotion takes its digests from
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # One call; the reply is NDJSON heartbeats ending in the result, left in $RUNNER_TEMP/k3s-release.ndjson. A refusal,
+    # a failed result, or a stream that ends without a result turns this red. A rerun reposts: k3s-hq attaches a
+    # release to its running or released one, and makes a preview again.
+    - name: Post to k3s-hq
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        ROUTE: ${{ inputs.route }}
+        SOURCE: ${{ inputs.source }}
+        SHA: ${{ github.sha }}
+        ENGINE: https://k3s.rsi.nz/api
+      run: |
+        set -euo pipefail
+        if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+          echo "::error::no OIDC token: the calling job grants id-token: write"; exit 1
+        fi
+        token=$(curl -sSf --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=k3s-hq" | jq -er .value)
+        echo "::add-mask::$token"
+        log="$RUNNER_TEMP/k3s-release.ndjson"
+        headers="$RUNNER_TEMP/k3s-release.headers"
+        # A silent minute is a lost stream: heartbeats come every 3s. One in 20 prints.
+        set +e
+        curl -sS -N --connect-timeout 10 --speed-limit 1 --speed-time 60 -D "$headers" \
+          -H @- -H 'Content-Type: application/json' \
+          --data-binary @"$RUNNER_TEMP/k3s-release.json" "$ENGINE/$ROUTE" <<<"Authorization: Bearer $token" \
+          | tee "$log" | awk '/"state":"running"/ { if (n++ % 20) next } { print; fflush() }'
+        sent=${PIPESTATUS[0]}
+        set -e
+        status=$(awk 'toupper($1) ~ /^HTTP\// { code = $2 } END { print code }' "$headers" 2>/dev/null || true)
+        last=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1 || true)
+        if jq -e '.state == "released"' <<<"$last" >/dev/null 2>&1; then
+          url=$(jq -r '.url // empty' <<<"$last")
+          echo "Released $APP at $SHA${SOURCE:+, promoted from $SOURCE}${url:+: $url}" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        if [[ "$sent" != 0 ]]; then
+          why="the reply ended without a result (curl exit $sent); rerun to attach"
+        elif [[ "$status" != 200 ]]; then
+          why="k3s-hq refused (HTTP ${status:-none}): ${last:-no body}"
+        elif jq -e '.state == "failed"' <<<"$last" >/dev/null 2>&1; then
+          why=$(jq -r '"failed at \(.stage // "start"), undo \(.undo): \(.error // "no error")"' <<<"$last")
+        elif jq -e 'has("error")' <<<"$last" >/dev/null 2>&1; then
+          why="k3s-hq lost the ${ROUTE%s} status: $(jq -r .error <<<"$last"); rerun to attach"
+        else
+          why="the reply ended without a result; rerun to attach"
+        fi
+        echo "::error::$APP ${ROUTE%s}: $why"
+        echo "$APP ${ROUTE%s}: $why" >> "$GITHUB_STEP_SUMMARY"
+        exit 1

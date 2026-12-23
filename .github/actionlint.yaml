@@ -2,7 +2,7 @@
 self-hosted-runner:
   labels: [ci]
 paths:
-  .github/workflows/k3s-deploy.yml:
+  .github/workflows/k3s-*.yml:
     ignore:
       # actionlint 1.7.12 rejects the self-repository `$/` action syntax: rhysd/actionlint#711.
-      - 'specifying action "\$/actions/image-build" in invalid format'
+      - 'specifying action "\$/actions/(image-build|k3s-render|k3s-post)" in invalid format'
