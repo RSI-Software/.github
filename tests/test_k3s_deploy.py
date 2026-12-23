@@ -106,7 +106,7 @@ class WorkflowTests(unittest.TestCase):
                         ACTIONS_ID_TOKEN_REQUEST_URL="https://token.example/?v=1",
                         ACTIONS_ID_TOKEN_REQUEST_TOKEN="request-token", PREFIX="r", GITHUB_TOKEN="gh-token",
                         GITHUB_SERVER_URL="https://github.example", GITHUB_API_URL="https://api.example",
-                        GITHUB_REPOSITORY="o/shop", GITHUB_OUTPUT=str(self.dir / "output"))
+                        GITHUB_REPOSITORY="o/shop", GITHUB_OUTPUT=str(self.dir / "output"), INPUTS="null")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -168,6 +168,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(json.loads(dispatch["args"][dispatch["args"].index("--data") + 1]), {"ref": "main"})
         self.assertEqual(dispatch["stdin"].strip(), "Authorization: Bearer gh-token")
         self.assertNotIn("gh-token", " ".join(compare["args"] + dispatch["args"]))
+        # A run started by hand keeps its inputs: without them, a Staging release restarts as a live one.
+        self.env["INPUTS"] = '{"staging": "true"}'
+        self.run_step("Tag the revision")
+        args = self.state["calls"][-1]["args"]
+        self.assertEqual(json.loads(args[args.index("--data") + 1]), {"ref": "main", "inputs": {"staging": "true"}})
 
     def test_tag_refused_while_main_is_the_commit_is_red(self):
         self.env["WORKFLOW_REF"] = "o/shop/.github/workflows/shop.yml@refs/heads/main"
