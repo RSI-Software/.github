@@ -60,7 +60,7 @@ runs:
         elif jq -e '.state == "failed"' <<<"$last" >/dev/null 2>&1; then
           why=$(jq -r '"failed at \(.stage // "start"), undo \(.undo): \(.error // "no error")"' <<<"$last")
         elif jq -e 'has("error")' <<<"$last" >/dev/null 2>&1; then
-          why="k3s-hq lost the release status: $(jq -r .error <<<"$last"); rerun to attach"
+          why="k3s-hq lost the ${ROUTE%s} status: $(jq -r .error <<<"$last"); rerun to attach"
         else
           why="the reply ended without a result; rerun to attach"
         fi

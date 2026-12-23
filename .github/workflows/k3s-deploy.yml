@@ -237,7 +237,6 @@ jobs:
       contents: read
       id-token: write
     env:
-      APP: ${{ inputs.app }}
       SOURCE: ${{ inputs.source }}
       SHA: ${{ github.sha }}
       K3S_DEPLOY_REVISION: ${{ needs.tag.outputs.revision }}

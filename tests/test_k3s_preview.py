@@ -15,7 +15,7 @@ from test_k3s_deploy import POST, REGISTRY, RENDER, ROOT, script
 WORKFLOW = ROOT / ".github/workflows/k3s-preview.yml"
 DOC = json.loads(subprocess.run(
     ["bun", "-e", "console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text())))", str(WORKFLOW)],
-    check=True, capture_output=True, text=True).stdout) if WORKFLOW.exists() else {"jobs": {}}
+    check=True, capture_output=True, text=True).stdout)
 REPO = "RSI-Software/shop"
 MERGE = "a" * 40
 MARKER = "<!-- k3s-preview -->"
@@ -51,6 +51,8 @@ class StandIn(BaseHTTPRequestHandler):
         s["calls"].append((self.command, path, body))
         if path.startswith("/github/"):
             return self.github(path.removeprefix("/github"), query, body)
+        if not self.headers["authorization"]:
+            return self.answer(401, {"error": "preview token missing"})
         claims = json.loads(base64.urlsafe_b64decode(self.headers["authorization"].removeprefix("Bearer ")))
         if path != "/api/previews" or "/k3s-preview.yml@" not in claims["job_workflow_ref"]:
             return self.answer(403, {"error": "release token is not from the shared k3s-deploy workflow"})
@@ -72,6 +74,8 @@ class StandIn(BaseHTTPRequestHandler):
             return self.answer(403, {"error": "only a pull request's token makes a preview"})
         if number not in previews and len(previews) >= s["limit"]:
             return self.answer(409, {"error": f"{s['limit']} previews are up, the most at once; close a pull request that has one, then run this again"})
+        if s.get("lost"):
+            return self.answer(200, {"error": "gone"})
         name = body["app"]
         running = {"app": name, "state": "running"}
         if name in s["broken"]:
@@ -88,7 +92,8 @@ class StandIn(BaseHTTPRequestHandler):
             return self.answer(200, {"state": s["pulls"][int(pull[1])]})
         if path.endswith("/comments") and self.command == "GET":
             page = int(re.search(r"\bpage=(\d+)", query)[1])
-            return self.answer(200, s["comments"][(page - 1) * 100:page * 100])
+            own = [c for c in s["comments"] if "pr" not in c or f"/issues/{c['pr']}/" in path]
+            return self.answer(200, own[(page - 1) * 100:page * 100])
         if path.endswith("/comments"):
             s["comments"].append({"id": 9000 + len(s["comments"]), "user": BOT, "body": body["body"]})
             return self.answer(201, {})
@@ -159,7 +164,7 @@ class PreviewTests(unittest.TestCase):
         self.step("Pick the changed apps", job, APPS=json.dumps(apps), REACHED=reached)
         return {key: json.loads(value) for key, value in self.outputs(job).items()}
 
-    def preview(self, apps, reached="", unbuilt=()):
+    def preview(self, apps, reached="", unbuilt=(), **post):
         """A pull request's run: plan, build, post and comment, with artifacts carried by hand."""
         picked = self.pick(apps, reached)
         built, results = self.dir / f"built-{self.jobs}", self.dir / f"results-{self.jobs}"
@@ -172,15 +177,23 @@ class PreviewTests(unittest.TestCase):
             self.step("Keep the digest", job)
             (built / f"{leg}.jsonl").write_text((job[0] / f"k3s-preview-built/{leg}.jsonl").read_text())
         for leg, one in enumerate(picked["apps"]):
-            job = self.job(APP=one["app"], IMAGES=json.dumps(one["images"]), LEG=str(leg), SOURCE="", IMAGE_PREFIX="previews/")
+            job = self.job(APP=one["app"], IMAGES=json.dumps(one["images"]), LEG=str(leg), SOURCE="", IMAGE_PREFIX="previews/",
+                           **{k: v.replace("${{ github.event.pull_request.number }}", "12") for k, v in DOC["jobs"]["post"].get("env", {}).items()})
             (job[0] / "k3s-preview-built").symlink_to(built)
             self.step("Collect the images", job)
+            rendered = "skipped"
             if self.outputs(job).get("ready") == "true":
-                self.step("Render the manifests", job, RENDER, MANIFESTS=one["manifests"])
-                self.step("Post to k3s-hq", job, POST, expected=None, ROUTE="previews")
-            self.step("Keep the result", job)
+                done = self.step("Render the manifests", job, RENDER, expected=None, MANIFESTS=one["manifests"])
+                rendered = "failure" if done.returncode else "success"
+            if rendered == "success":
+                self.step("Post to k3s-hq", job, POST, expected=None, ROUTE="previews", **post)
+            self.step("Keep the result", job, RENDERED=rendered)
             (results / f"{leg}.json").write_text((job[0] / f"k3s-preview-result/{leg}.json").read_text())
-        job = self.job(APPS=json.dumps(picked["apps"]), CREATE="true")
+        return self.link(picked["apps"], results)
+
+    def link(self, apps, results):
+        """The comment job, over whatever the post job left in its artifacts."""
+        job = self.job(APPS=json.dumps(apps), CREATE="true")
         (job[0] / "k3s-preview-result").symlink_to(results)
         self.step("Write the comment", job)
         self.step("Show the comment", job)
@@ -189,12 +202,12 @@ class PreviewTests(unittest.TestCase):
     def remove(self, event="pull_request", expected=0):
         job = self.job(event, CREATE="false")
         done = self.step("Remove the previews", job, expected=expected)
-        if event == "pull_request" and not expected:
+        if not expected:
             self.step("Show the comment", job)
         return done.stdout + done.stderr
 
     def comment(self):
-        (ours,) = [c["body"] for c in self.state["comments"] if c["user"] == BOT and c["body"].startswith(MARKER)]
+        (ours,) = [c["body"] for c in self.state["comments"] if c["user"] == BOT and (c["body"] or "").startswith(MARKER)]
         return ours
 
     def engine_calls(self):
@@ -259,7 +272,67 @@ class PreviewTests(unittest.TestCase):
         self.assertIn("main only", self.remove("schedule", expected=5))  # a pull request's token may not list
         self.assertEqual(self.engine_calls(), [("GET", None)])
 
+    def test_the_sweep_goes_red_without_a_token_to_sign_with(self):
+        job = self.job("schedule")
+        del job[1]["ACTIONS_ID_TOKEN_REQUEST_URL"]
+        self.assertIn("grants id-token: write", self.step("Remove the previews", job, expected=1).stdout)
+
+    def test_an_image_name_carries_no_host_or_way_out_of_previews(self):
+        for name in ("docker.io/shop", "zot:5002/shop", "localhost/shop", "../infra/shop", "a/../../infra/shop", "a//b", "shop/", "shop:1", "shop\n"):
+            job = self.job(APPS=json.dumps([app("shop", name)]), REACHED="")
+            self.assertIn("no host or tag", self.step("Pick the changed apps", job, expected=2).stdout, name)
+        self.pick([app("shop", "infra/shop-web_2"), app("blog", "blog.v2")])
+
+    def test_the_comment_survives_any_result_and_links_only_the_apps_own_address(self):
+        results = self.dir / "forged"
+        results.mkdir()
+        (results / "folder.json").mkdir()
+        apps = [app("shop", "shop")]
+        ours = "https://shop--pr-12-shop.rsi.nz"
+        for text in ("{nope", "[1]", "null", "", '"x"', "\xff", json.dumps({"app": "shop", "error": "x" * 200_000}),
+                     *(json.dumps({"app": "shop", "url": url}) for url in (
+                         {"a": 1}, 7, "https://hub.rsi.nz", "https://shop--pr-13-shop.rsi.nz", "https://shop--pr-12-blog.rsi.nz",
+                         "https://blog--pr-12-shop.rsi.nz", ours + ".evil.example", ours + "/x", ours + ") [y](https://evil.example")),
+                     *(json.dumps({"app": "shop", "error": error}) for error in ("", " ", {"a": 1}, None))):
+            (results / "0.json").write_text(text, encoding="latin-1")
+            body = self.link(apps, results)
+            self.assertRegex(body, r"\| shop \| Failed: `[^`|]*\w[^`|]*` \|", text[:80])
+            self.assertLess(len(body), 1000)
+        (results / "0.json").write_text(json.dumps({"app": "shop", "url": ours}))
+        self.assertIn(f"| shop | {ours} |", self.link(apps, results))
+
     # What it does.
+    def test_an_app_may_live_at_another_host_than_its_name(self):
+        shop = {**app("shop-production", "shop"), "host": "shop"}
+        results = self.dir / "results"
+        results.mkdir()
+        (results / "0.json").write_text(json.dumps({"app": "shop-production", "url": "https://shop--pr-12-shop.rsi.nz"}))
+        self.assertIn("| shop-production | https://shop--pr-12-shop.rsi.nz |", self.link(self.pick([shop])["apps"], results))
+
+    def test_a_blank_reached_previews_every_app(self):
+        for reached in ("", " \n"):
+            self.assertEqual(len(self.pick([app("shop", "shop"), app("blog", "blog")], reached)["apps"]), 2)
+
+    def test_the_manifests_command_has_a_revision(self):
+        shop = app("shop", "shop")
+        shop["manifests"] = f"REVISION=$K3S_DEPLOY_REVISION; {shop['manifests']}; sed -i \"s/Deployment/$REVISION/\" \"$K3S_DEPLOY_OUT/app.json\""
+        self.assertIn("https://shop--", self.preview([shop]))
+        self.assertEqual(self.state["previews"][12]["shop"][0]["kind"], "pr-12")
+
+    def test_a_failure_names_its_own_stage(self):
+        broken = {**app("shop", "shop"), "manifests": "exit 3"}
+        self.assertIn("Failed: `its manifests did not render`", self.preview([broken]))
+        self.assertIn("Failed: `the post to k3s-hq ended without a result", self.preview([app("shop", "shop")], ACTIONS_ID_TOKEN_REQUEST_URL=""))
+        self.state["broken"] = {"shop": ""}
+        self.assertIn("Failed: `the post to k3s-hq ended without a result", self.preview([app("shop", "shop")]))
+
+    def test_a_lost_reply_is_not_called_a_release(self):
+        job = self.job(APP="shop")
+        (job[0] / "k3s-release.json").write_text('{"app": "shop", "objects": []}')
+        self.state["lost"] = True
+        out = self.step("Post to k3s-hq", job, POST, expected=1, ROUTE="previews").stdout
+        self.assertIn("k3s-hq lost the preview status: gone", out)
+
     def test_builds_and_posts_only_the_changed_apps(self):
         picked = self.pick([app("shop", "shop", "shop-worker"), app("blog", "blog")], '["shop"]')
         self.assertEqual([i["repository"] for i in picked["images"]], ["shop", "shop-worker"])
@@ -272,7 +345,7 @@ class PreviewTests(unittest.TestCase):
         self.assertNotIn("blog", body)
 
     def test_one_comment_updated_in_place(self):
-        self.state["comments"] = [{"id": n, "user": {"login": "sam"}, "body": MARKER if n == 3 else "hi"} for n in range(120)]
+        self.state["comments"] = [{"id": n, "user": BOT if n == 4 else {"login": "sam"}, "body": MARKER if n == 3 else None} for n in range(120)]
         self.preview([app("shop", "shop")])
         self.state["broken"] = {"shop": "web never answered /health"}
         body = self.preview([app("shop", "shop"), app("blog", "blog")])
@@ -315,9 +388,12 @@ class PreviewTests(unittest.TestCase):
 
     def test_the_sweep_removes_only_closed_pull_requests(self):
         self.at("refs/heads/main")
-        self.state.update(previews={11: {}, 12: {}, 13: {}}, pulls={11: "closed", 12: "open", 13: "closed"})
+        self.state.update(previews={11: {}, 12: {}, 13: {}}, pulls={11: "closed", 12: "open", 13: "closed"},
+                          comments=[{"id": 9100 + n, "pr": n, "user": BOT, "body": MARKER} for n in (11, 12, 13)])
         self.remove("schedule")
         self.assertEqual(self.engine_calls(), [("GET", None), ("DELETE", {"closed": [11, 13]})])
+        edited = {path for method, path, body in self.state["calls"] if method == "PATCH" and "were removed" in body["body"]}
+        self.assertEqual(edited, {f"/github/repos/{REPO}/issues/comments/{n}" for n in (9111, 9113)})
         self.state.update(calls=[], pulls={12: "open"})
         self.remove("schedule")
         self.assertEqual(self.engine_calls(), [("GET", None)])

@@ -9,7 +9,7 @@
 5. **Post** each app to k3s-hq, OIDC-signed
 6. **Link** the copies in **one comment**, updated in place
 
-Address: `https://<app>--pr-<number>-<repository>.rsi.nz`, **sample data** only.
+Address: `https://<host>--pr-<number>-<repository>.rsi.nz`, **sample data** only.
 Route: `https://k3s.rsi.nz/api/previews`, LAN.
 
 ## Caller
@@ -45,16 +45,23 @@ jobs:
 ```
 
 - `app` is a **k3s-hq record** the caller owns
+- `host` is the record's **`<host>.rsi.nz`**, default `app`
 - `images` and `manifests` are as in **k3s deploy**
+- **`K3S_DEPLOY_REVISION`** is `pr-<number>` in manifests
 - `reached` names the **changed apps**; empty is all
 - `closed` and `schedule` **remove** previews; keep both
 - **Never require** its checks for a merge
+
+**`concurrency` is required**, on the whole workflow as above.
+Without it, a run still going when a pull request closes **brings its preview back**, and two runs at once make **two comments**.
 
 ## Who gets one
 
 - A **fork never does**: its code gets no token
 - **Drafts wait** until ready
 - A merge conflict **starts no run**
+
+The **caller decides** the rest, such as skipping pull requests into some branches.
 
 ## Failure
 
@@ -67,6 +74,7 @@ jobs:
 - **Closing or merging** to `main` removes it
 - The **sweep** removes what a close event missed
 - It asks GitHub about **each preview** k3s-hq lists
+- Either way, the comment **says it is removed**
 - **No answer** from GitHub removes nothing
 
 ## Limits on its token
@@ -74,3 +82,4 @@ jobs:
 - k3s-hq takes it on **`/api/previews`** only
 - **No job** can write contents, so none can tag
 - The **author's code** cannot write the comment
+- The comment links only **the app's own address**

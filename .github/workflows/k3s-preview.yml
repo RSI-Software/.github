@@ -13,7 +13,7 @@ on:
         description: >-
           JSON array of the apps with previews, e.g.
           [{"app": "shop", "images": [{"repository": "shop", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=..."}], "manifests": "cp deploy/k3s/*.yaml \"$K3S_DEPLOY_OUT\""}].
-          images and manifests are as in k3s-deploy.yml.
+          images and manifests are as in k3s-deploy.yml; host names the record's <host>.rsi.nz when it is not app.
         required: true
         type: string
       reached:
@@ -50,12 +50,17 @@ jobs:
           REACHED: ${{ inputs.reached }}
         run: |
           set -euo pipefail
-          jq -e 'type == "array" and all(.[];
-              (.app | type == "string" and test("^[a-z][a-z0-9-]*$")) and (.manifests | type == "string" and length > 0) and
-              (.images | type == "array" and length > 0 and all(.[]; .repository | type == "string" and test("^[a-z0-9][a-z0-9._/-]*$"))))' \
+          # A first part with a dot is a registry host.
+          jq -e 'def name: "[a-z0-9]+(?:(?:[.]|_{1,2}|-+)[a-z0-9]+)*";
+            type == "array" and all(.[];
+              (.app | type == "string" and test("\\A[a-z][a-z0-9-]*\\z")) and (.manifests | type == "string" and length > 0) and
+              (.host // .app | type == "string" and test("\\A[a-z0-9]+(?:-[a-z0-9]+)*\\z")) and
+              (.images | type == "array" and length > 0 and all(.[]; .repository | type == "string" and
+                test("\\A(?![^/]*[.][^/]*/|localhost/)" + name + "(?:/" + name + ")*\\z"))))' \
             <<<"$APPS" >/dev/null \
-            || { echo "::error::apps is a JSON array of {app, images: [{repository, dockerfile?, context?, build-args?}], manifests}; repository carries no host or tag"; exit 2; }
-          apps=$(jq -c --argjson reached "${REACHED:-null}" 'map(select($reached == null or (.app | IN($reached[]?))))' <<<"$APPS")
+            || { echo "::error::apps is a JSON array of {app, host?, images: [{repository, dockerfile?, context?, build-args?}], manifests}; repository carries no host or tag"; exit 2; }
+          if [[ ! "$REACHED" =~ [^[:space:]] ]]; then REACHED=null; fi
+          apps=$(jq -c --argjson reached "$REACHED" 'map(select($reached == null or (.app | IN($reached[]?))))' <<<"$APPS")
           {
             echo "apps=$apps"
             echo "images=$(jq -c 'map(.app as $app | .images[] | . + {$app})' <<<"$apps")"
@@ -126,6 +131,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      K3S_DEPLOY_REVISION: pr-${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -179,15 +186,20 @@ jobs:
         env:
           APP: ${{ matrix.app }}
           LEG: ${{ strategy.job-index }}
+          RENDERED: ${{ steps.render.outcome }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/k3s-preview-result"
-          why=$(cat "$RUNNER_TEMP/k3s-preview-why" 2>/dev/null || echo "its manifests did not render")
-          log="$RUNNER_TEMP/k3s-release.ndjson"
-          if [[ -e "$log" ]]; then why="k3s-hq did not answer; run this again"; else log=/dev/null; fi
+          log=/dev/null
+          if [[ "$RENDERED" == success ]]; then
+            why="the post to k3s-hq ended without a result; run this again"
+            if [[ -f "$RUNNER_TEMP/k3s-release.ndjson" ]]; then log="$RUNNER_TEMP/k3s-release.ndjson"; fi
+          else
+            why=$(cat "$RUNNER_TEMP/k3s-preview-why" 2>/dev/null || echo "its manifests did not render")
+          fi
           jq -Rnc --arg app "$APP" --arg why "$why" '
             ([inputs | fromjson? | objects] | last // {}) as $end
-            | {$app} + if $end.state == "released" and $end.url then {url: $end.url} else {error: ($end.error // $why)} end' \
+            | {$app} + if $end.state == "released" and $end.url then {url: $end.url} else {error: (($end.error | strings | select(test("\\S"))) // $why)} end' \
             < "$log" > "$RUNNER_TEMP/k3s-preview-result/$LEG.json"
 
       - uses: actions/upload-artifact@v7
@@ -221,46 +233,54 @@ jobs:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/k3s-preview-result"
-          results=$(find -L "$RUNNER_TEMP/k3s-preview-result" -name '*.json' -exec cat {} + | jq -sc .)
+          mkdir -p "$RUNNER_TEMP/k3s-preview-result" "$RUNNER_TEMP/k3s-preview-comment"
+          repo=${GITHUB_REPOSITORY#*/}
           {
             echo "**Previews** of ${HEAD:0:7}"
             echo
             echo "| App | Preview |"
             echo "| --- | --- |"
-            # The author's code can shape a result: show only our own addresses, and errors as inert text.
-            jq -r --argjson results "$results" '.[].app as $app
-              | ($results | map(select(.app == $app)) | last // {error: "its job stopped early"}) as $end
-              | "| \($app) | " + if ($end.url // "" | test("^https://[a-z0-9-]+[.]rsi[.]nz$")) then $end.url
-                else "Failed: `\($end.error // "no address" | tostring | gsub("[`|\\s]"; " ") | .[:300])`" end + " |"' <<<"$APPS"
+            # The author's code can write any result: skip what does not parse, link only the app's own address, and show
+            # an error as inert text.
+            find -L "$RUNNER_TEMP/k3s-preview-result" -type f -name '*.json' -exec cat {} + \
+              | jq -Rnr --argjson apps "$APPS" --arg at "--pr-$NUMBER-${repo,,}.rsi.nz" '
+                [inputs | fromjson? | objects] as $results | $apps[] | .app as $app | "https://\(.host // $app)\($at)" as $url
+                | ($results | map(select(.app == $app)) | last // {error: "its job stopped early"}) as $end
+                | (if $end.url then "k3s-hq gave another address; check host" else "no reason given" end) as $why
+                | "| \($app) | " + if $end.url == $url then $url
+                  else "Failed: `\(($end.error | strings | .[:300] | gsub("[`|\\s]"; " ") | select(test("\\S"))) // $why)`" end + " |"'
             echo
             echo "Sample data only; each push starts it afresh, and closing this pull request removes it. [Run]($RUN)"
-          } | tee "$RUNNER_TEMP/k3s-preview.md" >> "$GITHUB_STEP_SUMMARY"
+          } | tee "$RUNNER_TEMP/k3s-preview-comment/$NUMBER.md" >> "$GITHUB_STEP_SUMMARY"
 
+      # One <number>.md for each pull request whose comment changes.
       - &show
         name: Show the comment
-        if: env.NUMBER
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
           marker="<!-- k3s-preview -->"
           api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues"
           # The token rides stdin, never argv.
           github() { curl -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' "$@" <<<"Authorization: Bearer $GITHUB_TOKEN"; }
-          id=""
-          for ((page = 1; ; page++)); do
-            comments=$(github "$api/$NUMBER/comments?per_page=100&page=$page")
-            id=$(jq -r --arg marker "$marker" \
-              'map(select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))) | first.id // empty' <<<"$comments")
-            if [[ -n "$id" || $(jq length <<<"$comments") -lt 100 ]]; then break; fi
+          for text in "$RUNNER_TEMP"/k3s-preview-comment/*.md; do
+            number=$(basename "$text" .md)
+            id=""
+            for ((page = 1; ; page++)); do
+              comments=$(github "$api/$number/comments?per_page=100&page=$page")
+              id=$(jq -r --arg marker "$marker" \
+                'map(select(.user.login == "github-actions[bot]" and (.body // "" | startswith($marker)))) | first.id // empty' <<<"$comments")
+              if [[ -n "$id" || $(jq length <<<"$comments") -lt 100 ]]; then break; fi
+            done
+            jq -Rs --arg marker "$marker" '{body: "\($marker)\n\(.)"}' "$text" > "$RUNNER_TEMP/k3s-preview.json"
+            if [[ -n "$id" ]]; then
+              github -o /dev/null -X PATCH --data-binary @"$RUNNER_TEMP/k3s-preview.json" "$api/comments/$id"
+            elif [[ "$CREATE" == true ]]; then
+              github -o /dev/null -X POST --data-binary @"$RUNNER_TEMP/k3s-preview.json" "$api/$number/comments"
+            fi
           done
-          jq -Rs --arg marker "$marker" '{body: "\($marker)\n\(.)"}' "$RUNNER_TEMP/k3s-preview.md" > "$RUNNER_TEMP/k3s-preview.json"
-          if [[ -n "$id" ]]; then
-            github -o /dev/null -X PATCH --data-binary @"$RUNNER_TEMP/k3s-preview.json" "$api/comments/$id"
-          elif [[ "$CREATE" == true ]]; then
-            github -o /dev/null -X POST --data-binary @"$RUNNER_TEMP/k3s-preview.json" "$api/$NUMBER/comments"
-          fi
 
   # A closed pull request's token names it. A merged one's is main's, so the call names it instead. Merged into another
   # branch, no token k3s-hq takes exists, and the sweep removes it.
@@ -286,6 +306,9 @@ jobs:
           ENGINE: https://k3s.rsi.nz/api
         run: |
           set -euo pipefail
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "::error::no OIDC token: the calling job grants id-token: write"; exit 1
+          fi
           token=$(curl -sSf --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=k3s-hq" | jq -er .value)
           echo "::add-mask::$token"
@@ -293,26 +316,32 @@ jobs:
             curl -sS --fail-with-body --max-time 120 -H @- -H 'Content-Type: application/json' "$@" "$ENGINE/previews" \
               <<<"Authorization: Bearer $token"
           }
+          removed() {
+            mkdir -p "$RUNNER_TEMP/k3s-preview-comment"
+            echo "The previews were removed when this pull request closed." > "$RUNNER_TEMP/k3s-preview-comment/$1.md"
+          }
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             if [[ "$GITHUB_REF" == refs/heads/main ]]; then
               previews -X DELETE --data "{\"closed\": [$NUMBER]}"
             else
               previews -X DELETE
             fi
-            echo "The previews were removed when this pull request closed." > "$RUNNER_TEMP/k3s-preview.md"
+            removed "$NUMBER"
             exit 0
           fi
-          running=$(previews | jq -r '(.previews // error(.error)) | join(" ")')
+          running=$(previews | jq -r '(.previews // error(.error))[]')
           closed=()
-          for number in $running; do
+          while read -r number; do
+            if [[ -z "$number" ]]; then continue; fi
             state=$(curl -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$number" <<<"Authorization: Bearer $GITHUB_TOKEN" | jq -er .state) \
               || { echo "::error::GitHub did not say whether pull request $number is closed; removed nothing"; exit 1; }
             echo "$number is $state"
             if [[ "$state" == closed ]]; then closed+=("$number"); fi
-          done
+          done <<<"$running"
           if (( ${#closed[@]} )); then
             previews -X DELETE --data "$(jq -nc '{closed: ($ARGS.positional | map(tonumber))}' --args "${closed[@]}")"
+            for number in "${closed[@]}"; do removed "$number"; done
           fi
 
       - *show
