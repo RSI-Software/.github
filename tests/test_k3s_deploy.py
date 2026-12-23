@@ -10,6 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/k3s-deploy.yml"
 ACTION = ROOT / "actions/image-build/action.yml"
+RENDER = ROOT / "actions/k3s-render/action.yml"
+POST = ROOT / "actions/k3s-post/action.yml"
 REGISTRY = "192.168.1.231:5002"
 SHA = "a" * 40
 DIGEST = "sha256:" + "d" * 64
@@ -102,7 +104,7 @@ class WorkflowTests(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.dir) + ":" + os.environ["PATH"], FIXTURE=str(self.fixture),
                         RUNNER_TEMP=str(self.dir), REGISTRY=REGISTRY, APP="shop", SHA=SHA, K3S_DEPLOY_REVISION="r5",
                         GITHUB_REF="refs/heads/main", GITHUB_STEP_SUMMARY=str(self.dir / "summary"),
-                        RSI_REGISTRY_CONFIG=str(self.dir / "registry"), RELEASES="https://k3s.example/api/releases",
+                        RSI_REGISTRY_CONFIG=str(self.dir / "registry"), ENGINE="https://k3s.example/api", ROUTE="releases",
                         ACTIONS_ID_TOKEN_REQUEST_URL="https://token.example/?v=1",
                         ACTIONS_ID_TOKEN_REQUEST_TOKEN="request-token", PREFIX="r", GITHUB_TOKEN="gh-token",
                         GITHUB_SERVER_URL="https://github.example", GITHUB_API_URL="https://api.example",
@@ -273,7 +275,7 @@ class WorkflowTests(unittest.TestCase):
         items = [{"repository": "shop", "digest": DIGEST}] if built is None else built
         for idx, item in enumerate(items):
             (self.dir / f"k3s-built/{idx}.jsonl").write_text(json.dumps(item))
-        return self.run_step("Render the manifests", expected)
+        return self.run_step("Render the manifests", expected, RENDER)
 
     def body(self):
         return json.loads((self.dir / "k3s-release.json").read_text())
@@ -412,7 +414,7 @@ class WorkflowTests(unittest.TestCase):
     def release(self, reply, status=200, exit=0, expected=1):
         (self.dir / "k3s-release.json").write_text('{"app": "shop", "objects": []}')
         self.state.update(reply=reply, status=status, exit=exit)
-        return self.run_step("Release through k3s-hq", expected)
+        return self.run_step("Post to k3s-hq", expected, POST)
 
     def test_release_success_sends_one_call_with_the_token_off_argv(self):
         running = {"app": "shop", "commit": SHA, "state": "running"}
