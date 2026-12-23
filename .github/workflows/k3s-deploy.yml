@@ -80,6 +80,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # The caller's workflow, even inside this reusable one.
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          # What a dispatch gave the caller; null on a push.
+          INPUTS: ${{ toJSON(github.event.inputs) }}
         run: |
           set -euo pipefail
           # k3s-hq admits only main's tokens; fail before tagging or building.
@@ -122,11 +124,12 @@ jobs:
             if [[ "$status" == 201 ]]; then
               revision=$next; echo "Tagged $SHA $revision"; break
             fi
-            # Re-run the caller on main, whose head carries this change: its path filters may never start a run for it.
+            # Re-run the caller on main, whose head carries this change, with the same inputs: its path filters may never start a run for it.
             if [[ "$status" == 403 ]] && overtaken; then
               file=${WORKFLOW_REF%@*}
               file=${file##*/}
-              curl -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' -X POST --data '{"ref": "main"}' \
+              rerun=$(jq -cn --argjson inputs "$INPUTS" '{ref: "main"} + if $inputs then {$inputs} else {} end')
+              curl -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' -X POST --data "$rerun" \
                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$file/dispatches" <<<"Authorization: Bearer $GITHUB_TOKEN"
               echo "::notice::main moved past $SHA, so it cannot take a tag; $file re-runs on main to release it"
               echo "Handed off: $file re-runs on main" >> "$GITHUB_STEP_SUMMARY"

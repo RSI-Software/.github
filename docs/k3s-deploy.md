@@ -80,7 +80,7 @@ A `source` input releases what **another record tested**, with **no build**.
 
 `GITHUB_TOKEN` cannot tag a commit whose workflow files differ from main's head: the tag call gets a 403.
 
-- **Main past the commit** dispatches the caller on main
+- **Main past the commit** dispatches the caller on main, with the **same inputs**
 - **That run** releases main's head and this change
 - **This run** ends green with no `revision`
 - **Any other 403** fails red
