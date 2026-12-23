@@ -255,6 +255,10 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.engine_calls(), [("GET", None)])
         self.assertEqual(sorted(self.state["previews"]), [11, 12])
 
+    def test_the_sweep_goes_red_when_the_engine_does_not_list(self):
+        self.assertIn("main only", self.remove("schedule", expected=5))  # a pull request's token may not list
+        self.assertEqual(self.engine_calls(), [("GET", None)])
+
     # What it does.
     def test_builds_and_posts_only_the_changed_apps(self):
         picked = self.pick([app("shop", "shop", "shop-worker"), app("blog", "blog")], '["shop"]')

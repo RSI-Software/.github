@@ -1,0 +1,318 @@
+# A running copy of each app a pull request changes: build its images, push them as previews/<repository>:pr-<number>,
+# render the app's manifests as k3s-deploy does, post them to k3s-hq, and link the copies in one comment. A closed pull
+# request, or a sweep on a schedule, removes them. Callers and contract: docs/k3s-preview.md.
+#
+# k3s-hq takes this file's token on /api/previews only, so nothing here can release or promote. No job may write
+# contents, so nothing here can tag. A preview that fails says so in the comment and stays green.
+name: k3s preview
+
+on:
+  workflow_call:
+    inputs:
+      apps:
+        description: >-
+          JSON array of the apps with previews, e.g.
+          [{"app": "shop", "images": [{"repository": "shop", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=..."}], "manifests": "cp deploy/k3s/*.yaml \"$K3S_DEPLOY_OUT\""}].
+          images and manifests are as in k3s-deploy.yml.
+        required: true
+        type: string
+      reached:
+        description: JSON array of the app names this change reaches; empty previews every app
+        required: false
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Job timeout; cover a cold build, or a preview's migrations and rollout
+        required: false
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+jobs:
+  # A fork's code never runs here: these jobs hold the registry login and can sign for k3s-hq.
+  plan:
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'closed' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')['ci'] || vars.RSI_CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      apps: ${{ steps.plan.outputs.apps }}
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - name: Pick the changed apps
+        id: plan
+        env:
+          APPS: ${{ inputs.apps }}
+          REACHED: ${{ inputs.reached }}
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array" and all(.[];
+              (.app | type == "string" and test("^[a-z][a-z0-9-]*$")) and (.manifests | type == "string" and length > 0) and
+              (.images | type == "array" and length > 0 and all(.[]; .repository | type == "string" and test("^[a-z0-9][a-z0-9._/-]*$"))))' \
+            <<<"$APPS" >/dev/null \
+            || { echo "::error::apps is a JSON array of {app, images: [{repository, dockerfile?, context?, build-args?}], manifests}; repository carries no host or tag"; exit 2; }
+          apps=$(jq -c --argjson reached "${REACHED:-null}" 'map(select($reached == null or (.app | IN($reached[]?))))' <<<"$APPS")
+          {
+            echo "apps=$apps"
+            echo "images=$(jq -c 'map(.app as $app | .images[] | . + {$app})' <<<"$apps")"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.apps != '[]' }}
+    # A plain ARC pod: buildkitd and zot are reachable from inside the cluster.
+    runs-on: ci
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # Its own repository in zot, so a preview never pushes a live image out of retention; one tag per pull request,
+      # so a new push frees the last one's image.
+      - name: Build the image
+        id: build
+        continue-on-error: true
+        uses: $/actions/image-build
+        with:
+          image: previews/${{ matrix.repository }}
+          push: "true"
+          tag: pr-${{ github.event.pull_request.number }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          cache-from: "false"
+          build-args: ${{ matrix['build-args'] }}
+
+      - name: Keep the digest
+        if: steps.build.outcome == 'success'
+        env:
+          APP: ${{ matrix.app }}
+          REPOSITORY: ${{ matrix.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          LEG: ${{ strategy.job-index }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/k3s-preview-built"
+          jq -nc --arg app "$APP" --arg repository "$REPOSITORY" --arg digest "$DIGEST" '{$app, $repository, $digest}' \
+            > "$RUNNER_TEMP/k3s-preview-built/$LEG.jsonl"
+
+      - if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: k3s-preview-built-${{ strategy.job-index }}
+          overwrite: true
+          path: ${{ runner.temp }}/k3s-preview-built
+
+  post:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.apps != '[]' }}
+    # A plain ARC pod: the LAN k3s.rsi.nz is reachable from inside the cluster.
+    runs-on: ci
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.apps) }}
+    # The manifests command is the author's code: it may sign for this pull request's preview, and nothing more.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: k3s-preview-built-*
+          path: ${{ runner.temp }}/k3s-preview-built
+          merge-multiple: true
+
+      - name: Collect the images
+        id: images
+        env:
+          APP: ${{ matrix.app }}
+          IMAGES: ${{ toJSON(matrix.images) }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/k3s-preview-built" "$RUNNER_TEMP/k3s-built"
+          built="$RUNNER_TEMP/k3s-built/$APP.jsonl"
+          find -L "$RUNNER_TEMP/k3s-preview-built" -name '*.jsonl' -exec cat {} + | jq -c --arg app "$APP" 'select(.app == $app)' > "$built"
+          missing=$(jq -r --slurpfile built "$built" 'map(.repository) - ($built | map(.repository)) | join(", ")' <<<"$IMAGES")
+          if [[ -n "$missing" ]]; then
+            echo "did not build: $missing" > "$RUNNER_TEMP/k3s-preview-why"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Render the manifests
+        id: render
+        if: steps.images.outputs.ready == 'true'
+        continue-on-error: true
+        uses: $/actions/k3s-render
+        with:
+          app: ${{ matrix.app }}
+          images: ${{ toJSON(matrix.images) }}
+          manifests: ${{ matrix.manifests }}
+          prefix: previews/
+
+      - name: Post to k3s-hq
+        if: steps.render.outcome == 'success'
+        continue-on-error: true
+        uses: $/actions/k3s-post
+        with:
+          app: ${{ matrix.app }}
+          route: previews
+
+      # The engine's last line: {url} once it runs, else {error} written for a person.
+      - name: Keep the result
+        env:
+          APP: ${{ matrix.app }}
+          LEG: ${{ strategy.job-index }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/k3s-preview-result"
+          why=$(cat "$RUNNER_TEMP/k3s-preview-why" 2>/dev/null || echo "its manifests did not render")
+          log="$RUNNER_TEMP/k3s-release.ndjson"
+          if [[ -e "$log" ]]; then why="k3s-hq did not answer; run this again"; else log=/dev/null; fi
+          jq -Rnc --arg app "$APP" --arg why "$why" '
+            ([inputs | fromjson? | objects] | last // {}) as $end
+            | {$app} + if $end.state == "released" and $end.url then {url: $end.url} else {error: ($end.error // $why)} end' \
+            < "$log" > "$RUNNER_TEMP/k3s-preview-result/$LEG.json"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: k3s-preview-result-${{ strategy.job-index }}
+          overwrite: true
+          path: ${{ runner.temp }}/k3s-preview-result
+
+  # Apart from post, so the author's code never meets a token that writes to the pull request.
+  comment:
+    needs: [plan, post]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.apps != '[]' }}
+    runs-on: ${{ fromJSON(vars.RSI_CI_RUNNER == 'ci' && vars.RSI_CI_ROUTE || '{}')['ci'] || vars.RSI_CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      NUMBER: ${{ github.event.pull_request.number }}
+      CREATE: "true"
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: k3s-preview-result-*
+          path: ${{ runner.temp }}/k3s-preview-result
+          merge-multiple: true
+
+      - name: Write the comment
+        env:
+          APPS: ${{ needs.plan.outputs.apps }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/k3s-preview-result"
+          results=$(find -L "$RUNNER_TEMP/k3s-preview-result" -name '*.json' -exec cat {} + | jq -sc .)
+          {
+            echo "**Previews** of ${HEAD:0:7}"
+            echo
+            echo "| App | Preview |"
+            echo "| --- | --- |"
+            # The author's code can shape a result: show only our own addresses, and errors as inert text.
+            jq -r --argjson results "$results" '.[].app as $app
+              | ($results | map(select(.app == $app)) | last // {error: "its job stopped early"}) as $end
+              | "| \($app) | " + if ($end.url // "" | test("^https://[a-z0-9-]+[.]rsi[.]nz$")) then $end.url
+                else "Failed: `\($end.error // "no address" | tostring | gsub("[`|\\s]"; " ") | .[:300])`" end + " |"' <<<"$APPS"
+            echo
+            echo "Sample data only; each push starts it afresh, and closing this pull request removes it. [Run]($RUN)"
+          } | tee "$RUNNER_TEMP/k3s-preview.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - &show
+        name: Show the comment
+        if: env.NUMBER
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          marker="<!-- k3s-preview -->"
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues"
+          # The token rides stdin, never argv.
+          github() { curl -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' "$@" <<<"Authorization: Bearer $GITHUB_TOKEN"; }
+          id=""
+          for ((page = 1; ; page++)); do
+            comments=$(github "$api/$NUMBER/comments?per_page=100&page=$page")
+            id=$(jq -r --arg marker "$marker" \
+              'map(select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))) | first.id // empty' <<<"$comments")
+            if [[ -n "$id" || $(jq length <<<"$comments") -lt 100 ]]; then break; fi
+          done
+          jq -Rs --arg marker "$marker" '{body: "\($marker)\n\(.)"}' "$RUNNER_TEMP/k3s-preview.md" > "$RUNNER_TEMP/k3s-preview.json"
+          if [[ -n "$id" ]]; then
+            github -o /dev/null -X PATCH --data-binary @"$RUNNER_TEMP/k3s-preview.json" "$api/comments/$id"
+          elif [[ "$CREATE" == true ]]; then
+            github -o /dev/null -X POST --data-binary @"$RUNNER_TEMP/k3s-preview.json" "$api/$NUMBER/comments"
+          fi
+
+  # A closed pull request's token names it. A merged one's is main's, so the call names it instead. Merged into another
+  # branch, no token k3s-hq takes exists, and the sweep removes it.
+  remove:
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/pull/')) ||
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # A plain ARC pod: the LAN k3s.rsi.nz is reachable from inside the cluster.
+    runs-on: ci
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      pull-requests: write
+    env:
+      NUMBER: ${{ github.event.pull_request.number }}
+      CREATE: "false"
+    steps:
+      - name: Remove the previews
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ENGINE: https://k3s.rsi.nz/api
+        run: |
+          set -euo pipefail
+          token=$(curl -sSf --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=k3s-hq" | jq -er .value)
+          echo "::add-mask::$token"
+          previews() {
+            curl -sS --fail-with-body --max-time 120 -H @- -H 'Content-Type: application/json' "$@" "$ENGINE/previews" \
+              <<<"Authorization: Bearer $token"
+          }
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              previews -X DELETE --data "{\"closed\": [$NUMBER]}"
+            else
+              previews -X DELETE
+            fi
+            echo "The previews were removed when this pull request closed." > "$RUNNER_TEMP/k3s-preview.md"
+            exit 0
+          fi
+          running=$(previews | jq -r '(.previews // error(.error)) | join(" ")')
+          closed=()
+          for number in $running; do
+            state=$(curl -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$number" <<<"Authorization: Bearer $GITHUB_TOKEN" | jq -er .state) \
+              || { echo "::error::GitHub did not say whether pull request $number is closed; removed nothing"; exit 1; }
+            echo "$number is $state"
+            if [[ "$state" == closed ]]; then closed+=("$number"); fi
+          done
+          if (( ${#closed[@]} )); then
+            previews -X DELETE --data "$(jq -nc '{closed: ($ARGS.positional | map(tonumber))}' --args "${closed[@]}")"
+          fi
+
+      - *show
