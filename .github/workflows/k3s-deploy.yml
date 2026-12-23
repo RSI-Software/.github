@@ -239,7 +239,6 @@ jobs:
       SHA: ${{ github.sha }}
       K3S_DEPLOY_REVISION: ${{ needs.tag.outputs.revision }}
       REGISTRY: 192.168.1.231:5002
-      RELEASES: https://k3s.rsi.nz/api/releases
       IMAGES: ${{ inputs.images }}
     steps:
       - *check
@@ -248,11 +247,6 @@ jobs:
         uses: actions/checkout@v5
         with:
           persist-credentials: false
-
-      # The runner image bakes this version, so nothing downloads.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
 
       - name: Collect the built digests
         if: inputs.source == ''
@@ -284,123 +278,16 @@ jobs:
           done < <(jq -r '.[].repository' "$RUNNER_TEMP/k3s-images.json")
 
       - name: Render the manifests
-        env:
-          MANIFESTS: ${{ inputs.manifests }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/k3s-manifests"
-          rm -rf "$out" && mkdir -p "$out"
-          K3S_DEPLOY_OUT="$out" K3S_DEPLOY_SHA="$SHA" bash -euo pipefail -c "$MANIFESTS"
-          K3S_DEPLOY_OUT="$out" bun run - <<'TS'
-          const { APP, SOURCE, REGISTRY, RUNNER_TEMP, K3S_DEPLOY_OUT, IMAGES } = process.env as Record<string, string>;
-          const fail = (message: string): never => {
-            console.log(`::error::${message}`);
-            process.exit(1);
-          };
-          const normalize = (name: string) =>
-            name.replace(/^([^/]*[.:][^/]*|localhost)\//, "").replace(/^library\//, "");
-          const built = new Map<string, string>();
-          const lines = [...new Bun.Glob("*.jsonl").scanSync(`${RUNNER_TEMP}/k3s-built`)].map((f) => Bun.file(`${RUNNER_TEMP}/k3s-built/${f}`).text());
-          for (const line of (await Promise.all(lines)).join("\n").split("\n")) {
-            if (!line) continue;
-            const { repository: name, digest } = JSON.parse(line);
-            built.set(name, `${REGISTRY}/${name}@${digest}`);
-          }
-          // Explicit configured aliases (e.g. `docker.io/library/shop`) also match their normalized build.
-          const aliases = new Map<string, string>();
-          for (const item of IMAGES ? (JSON.parse(IMAGES) as { repository: string }[]) : []) {
-            const ref = built.get(normalize(item.repository));
-            if (ref) aliases.set(item.repository, ref);
-          }
-          /** A manifest ref's built digest: an explicit `images` alias, bare `<repo>`, or `$REGISTRY/<repo>`, keeping `library/` distinct. */
-          const match = (ref: string) => {
-            const bare = ref.replace(/@.*$/, "").replace(/:[^:/]*$/, "");
-            const alias = aliases.get(bare);
-            if (alias) return alias;
-            const hosted = /^([^/]*[.:][^/]*|localhost)\/(.*)$/.exec(bare);
-            if (hosted) return hosted[1] === REGISTRY ? built.get(hosted[2]) : undefined;
-            return built.get(bare);
-          };
-          const objects: Record<string, any>[] = [];
-          const files = [...new Bun.Glob("**/*.{yaml,yml,json}").scanSync(K3S_DEPLOY_OUT)].sort();
-          for (const file of files) {
-            // A multi-document file parses to an array; JSON is YAML.
-            const parsed = Bun.YAML.parse(await Bun.file(`${K3S_DEPLOY_OUT}/${file}`).text());
-            for (const doc of [parsed].flat()) {
-              if (doc == null) continue;
-              objects.push(...(doc.kind === "List" ? (doc.items ?? []) : [doc]));
-            }
-          }
-          if (!objects.length) fail("the manifests command wrote no manifests into $K3S_DEPLOY_OUT");
-          const used = new Set<string>();
-          const pin = (node: unknown): void => {
-            if (Array.isArray(node)) return node.forEach(pin);
-            if (typeof node !== "object" || node === null) return;
-            const object = node as Record<string, unknown>;
-            if (typeof object.image === "string") {
-              const ref = match(object.image);
-              if (ref) {
-                object.image = ref;
-                used.add(ref);
-              }
-            } else if (typeof object.image === "object" && object.image !== null && !Array.isArray(object.image)) {
-              const volume = object.image as Record<string, unknown>;
-              if (typeof volume.reference === "string") {
-                const ref = match(volume.reference);
-                if (ref) {
-                  volume.reference = ref;
-                  used.add(ref);
-                }
-              }
-            }
-            Object.values(object).forEach(pin);
-          };
-          pin(objects);
-          for (const ref of built.values())
-            if (!used.has(ref)) console.log(`::warning::no manifest runs ${ref}`);
-          for (const o of objects) console.log(`${o.kind}/${o.metadata?.name}`);
-          await Bun.write(`${RUNNER_TEMP}/k3s-release.json`, JSON.stringify({ app: APP, objects, source: SOURCE || undefined }));
-          TS
+        uses: $/actions/k3s-render
+        with:
+          app: ${{ inputs.app }}
+          images: ${{ inputs.images }}
+          manifests: ${{ inputs.manifests }}
+          source: ${{ inputs.source }}
 
-      # One call; the reply is NDJSON heartbeats ending in the result. A refusal, a failed
-      # result, or a stream that ends without a result turns this red. A rerun reposts:
-      # this commit's running or released release attaches.
       - name: Release through k3s-hq
-        run: |
-          set -euo pipefail
-          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
-            echo "::error::no OIDC token: the calling job grants id-token: write"; exit 1
-          fi
-          token=$(curl -sSf --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=k3s-hq" | jq -er .value)
-          echo "::add-mask::$token"
-          log="$RUNNER_TEMP/k3s-release.ndjson"
-          headers="$RUNNER_TEMP/k3s-release.headers"
-          # A silent minute is a lost stream: heartbeats come every 3s. One in 20 prints.
-          set +e
-          curl -sS -N --connect-timeout 10 --speed-limit 1 --speed-time 60 -D "$headers" \
-            -H @- -H 'Content-Type: application/json' \
-            --data-binary @"$RUNNER_TEMP/k3s-release.json" "$RELEASES" <<<"Authorization: Bearer $token" \
-            | tee "$log" | awk '/"state":"running"/ { if (n++ % 20) next } { print; fflush() }'
-          sent=${PIPESTATUS[0]}
-          set -e
-          status=$(awk 'toupper($1) ~ /^HTTP\// { code = $2 } END { print code }' "$headers" 2>/dev/null || true)
-          last=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1 || true)
-          if jq -e '.state == "released"' <<<"$last" >/dev/null 2>&1; then
-            echo "Released $APP at $SHA${SOURCE:+, promoted from $SOURCE}" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [[ "$sent" != 0 ]]; then
-            why="the reply ended without a result (curl exit $sent); rerun to attach"
-          elif [[ "$status" != 200 ]]; then
-            why="k3s-hq refused (HTTP ${status:-none}): ${last:-no body}"
-          elif jq -e '.state == "failed"' <<<"$last" >/dev/null 2>&1; then
-            why=$(jq -r '"failed at \(.stage // "start"), undo \(.undo): \(.error // "no error")"' <<<"$last")
-          elif jq -e 'has("error")' <<<"$last" >/dev/null 2>&1; then
-            why="k3s-hq lost the release status: $(jq -r .error <<<"$last"); rerun to attach"
-          else
-            why="the reply ended without a result; rerun to attach"
-          fi
-          echo "::error::$APP release: $why"
-          echo "$APP release: $why" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+        uses: $/actions/k3s-post
+        with:
+          app: ${{ inputs.app }}
+          route: releases
+          source: ${{ inputs.source }}

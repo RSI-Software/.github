@@ -10,7 +10,7 @@ import tempfile
 import threading
 import unittest
 
-from tests.test_k3s_deploy import POST, REGISTRY, RENDER, ROOT, script
+from test_k3s_deploy import POST, REGISTRY, RENDER, ROOT, script
 
 WORKFLOW = ROOT / ".github/workflows/k3s-preview.yml"
 DOC = json.loads(subprocess.run(
@@ -172,7 +172,7 @@ class PreviewTests(unittest.TestCase):
             self.step("Keep the digest", job)
             (built / f"{leg}.jsonl").write_text((job[0] / f"k3s-preview-built/{leg}.jsonl").read_text())
         for leg, one in enumerate(picked["apps"]):
-            job = self.job(APP=one["app"], IMAGES=json.dumps(one["images"]), LEG=str(leg), SOURCE="", PREFIX="previews/")
+            job = self.job(APP=one["app"], IMAGES=json.dumps(one["images"]), LEG=str(leg), SOURCE="", IMAGE_PREFIX="previews/")
             (job[0] / "k3s-preview-built").symlink_to(built)
             self.step("Collect the images", job)
             if self.outputs(job).get("ready") == "true":
