@@ -19,8 +19,8 @@ on:
         description: >-
           JSON array of images to build, or with source to promote, e.g.
           [{"repository": "render-api", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=...", "cache-export": "false", "cache-from": "true"}].
-          On main each pushes as 192.168.1.231:5002/<repository>:<commit>; repository carries no tag.
-          A main build also gets build-arg K3S_DEPLOY_REVISION=<revision tag>, before its own build-args.
+          On main or staging each pushes as 192.168.1.231:5002/<repository>:<commit>; repository carries no tag.
+          That build also gets build-arg K3S_DEPLOY_REVISION=<revision tag>, before its own build-args.
         required: true
         type: string
       manifests:
@@ -66,7 +66,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
-      # Hands an overtaken release to the caller's run on main.
+      # Hands an overtaken release to the caller's run on the same branch.
       actions: write
     outputs:
       revision: ${{ steps.tag.outputs.revision }}
@@ -84,20 +84,25 @@ jobs:
           INPUTS: ${{ toJSON(github.event.inputs) }}
         run: |
           set -euo pipefail
-          # k3s-hq admits only main's tokens; fail before tagging or building.
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "k3s-hq releases only refs/heads/main, not $GITHUB_REF" >&2; exit 2
-          fi
+          # k3s-hq admits a token only from the branch of the app's environment; fail before tagging or building.
+          case "$GITHUB_REF" in
+            refs/heads/main | refs/heads/staging) branch=${GITHUB_REF#refs/heads/} ;;
+            *) echo "k3s-hq releases only refs/heads/main and refs/heads/staging, not $GITHUB_REF" >&2; exit 2 ;;
+          esac
           if [[ ! "$PREFIX" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "prefix takes letters, digits and . _ / -, not '$PREFIX'" >&2; exit 2
+          fi
+          # Both branches number their own tags, so a shared prefix would give Production a Staging number.
+          if [[ "$branch" == staging && "$PREFIX" != *-staging/* ]]; then
+            echo "a staging release takes a prefix such as shop-staging/r, not '$PREFIX'" >&2; exit 2
           fi
           # The token rides git's environment, never argv.
           GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0
-          # GITHUB_TOKEN may not tag a commit whose workflow files differ from main's head: a 403 once main is past this commit.
+          # GITHUB_TOKEN gets a 403 for a commit whose workflow files its branch has since changed.
           overtaken() {
             curl -sS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$SHA...main" <<<"Authorization: Bearer $GITHUB_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$SHA...$branch" <<<"Authorization: Bearer $GITHUB_TOKEN" \
               | jq -e '.status == "ahead"' >/dev/null
           }
           revision=""
@@ -124,15 +129,15 @@ jobs:
             if [[ "$status" == 201 ]]; then
               revision=$next; echo "Tagged $SHA $revision"; break
             fi
-            # Re-run the caller on main, whose head carries this change, with the same inputs: its path filters may never start a run for it.
+            # Re-run the caller on the branch, whose head carries this change, with the same inputs: its path filters may never start a run for it.
             if [[ "$status" == 403 ]] && overtaken; then
               file=${WORKFLOW_REF%@*}
               file=${file##*/}
-              rerun=$(jq -cn --argjson inputs "$INPUTS" '{ref: "main"} + if $inputs then {$inputs} else {} end')
+              rerun=$(jq -cn --arg ref "$branch" --argjson inputs "$INPUTS" '{$ref} + if $inputs then {$inputs} else {} end')
               curl -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' -X POST --data "$rerun" \
                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$file/dispatches" <<<"Authorization: Bearer $GITHUB_TOKEN"
-              echo "::notice::main moved past $SHA, so it cannot take a tag; $file re-runs on main to release it"
-              echo "Handed off: $file re-runs on main" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice::$branch moved past $SHA, so it cannot take a tag; $file re-runs on $branch to release it"
+              echo "Handed off: $file re-runs on $branch" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             if [[ "$status" != 422 ]]; then
@@ -146,7 +151,7 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "Revision $revision" >> "$GITHUB_STEP_SUMMARY"
 
-  # One leg per image. On main each pushes <repository>:<commit> and hands its digest to release;
+  # One leg per image. On main or staging each pushes <repository>:<commit> and hands its digest to release;
   # on a pull request each builds through buildkitd-pr and pushes nothing.
   build:
     needs: tag
@@ -222,7 +227,7 @@ jobs:
 
   release:
     needs: [tag, build]
-    # No revision: the tag job handed this commit to the caller's run on main.
+    # No revision: the tag job handed this commit to the caller's run on its branch.
     if: >-
       !cancelled() && needs.tag.outputs.revision != '' &&
       (needs.build.result == 'success' || inputs.source != '')

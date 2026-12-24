@@ -1,6 +1,6 @@
 # k3s deploy
 
-[`k3s-deploy.yml`](../.github/workflows/k3s-deploy.yml) releases one app from `main` through k3s-hq.
+[`k3s-deploy.yml`](../.github/workflows/k3s-deploy.yml) releases one app from `main` or `staging` through k3s-hq.
 
 1. **Tag** the commit `<prefix><N>`, its own job
 2. **Build** each image, one leg each: [image build](image-build.md)
@@ -19,19 +19,23 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 ```yaml
   deploy:
     needs: verify
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || contains(fromJSON('["refs/heads/main", "refs/heads/staging"]'), github.ref)
     permissions:
       contents: write
       actions: write
       id-token: write
     uses: RSI-Software/.github/.github/workflows/k3s-deploy.yml@<full SHA>
     with:
-      app: shop
+      app: ${{ github.ref == 'refs/heads/staging' && 'shop-staging' || 'shop' }}
+      prefix: ${{ github.ref == 'refs/heads/staging' && 'shop-staging/r' || 'shop/r' }}
       images: '[{"repository": "shop", "dockerfile": "deploy/Dockerfile", "build-args": "COMMIT=${{ github.sha }}"}]'
-      manifests: cp deploy/k3s/*.yaml "$K3S_DEPLOY_OUT"
+      manifests: cp deploy/k3s/${{ github.ref == 'refs/heads/staging' && 'staging' || 'prod' }}/*.yaml "$K3S_DEPLOY_OUT"
 ```
 
+- Staging's manifests name **its own namespace, host and database**
 - `app` is a **k3s-hq record** the caller owns
+- k3s-hq refuses a branch other than **the one its environment names**
+- A `staging` run needs a prefix with **`-staging/`**, so its tags never match Production's
 - `prefix` sets the **tag namespace**, default `r`
 - Each `images` item takes optional **`cache-export`** and **`cache-from`**, defaulting per [image build](image-build.md)
 - `revision` **output**: the tag, e.g. `r12`
@@ -78,10 +82,10 @@ A `source` input releases what **another record tested**, with **no build**.
 
 ## Overtaken commits
 
-`GITHUB_TOKEN` cannot tag a commit whose workflow files differ from main's head: the tag call gets a 403.
+`GITHUB_TOKEN` cannot tag a commit whose workflow files its branch has since changed: the tag call gets a 403.
 
-- **Main past the commit** dispatches the caller on main, with the **same inputs**
-- **That run** releases main's head and this change
+- If the branch has a **newer commit**, this run starts the caller's workflow again on that branch, with the **same inputs**
+- **That run** releases the branch's head and this change
 - **This run** ends green with no `revision`
 - **Any other 403** fails red
 
