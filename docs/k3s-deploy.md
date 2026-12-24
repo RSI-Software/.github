@@ -29,9 +29,10 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
       app: ${{ github.ref == 'refs/heads/staging' && 'shop-staging' || 'shop' }}
       prefix: ${{ github.ref == 'refs/heads/staging' && 'shop-staging/r' || 'shop/r' }}
       images: '[{"repository": "shop", "dockerfile": "deploy/Dockerfile", "build-args": "COMMIT=${{ github.sha }}"}]'
-      manifests: cp deploy/k3s/*.yaml "$K3S_DEPLOY_OUT"
+      manifests: cp deploy/k3s/${{ github.ref == 'refs/heads/staging' && 'staging' || 'prod' }}/*.yaml "$K3S_DEPLOY_OUT"
 ```
 
+- Staging's manifests name **its own namespace, host and database**
 - `app` is a **k3s-hq record** the caller owns
 - k3s-hq refuses a branch other than **the one its environment names**
 - A `staging` run needs a prefix with **`-staging/`**, so its tags never match Production's
