@@ -158,7 +158,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.tag([("c" * 40, "refs/tags/r4")], steal=2), "r7")
         self.assertIn("no free r<N> tag after 5 tries", self.tag([], steal=5, expected=1))
 
-    # GITHUB_TOKEN may not tag a commit whose workflow files differ from main's head.
+    # GITHUB_TOKEN may not tag a commit whose workflow files its branch has since changed.
     def test_tag_refused_once_main_moves_on_reruns_the_caller_on_main(self):
         self.env["WORKFLOW_REF"] = "o/shop/.github/workflows/shop.yml@refs/heads/main"
         self.state["main"] = "ahead"
@@ -176,6 +176,18 @@ class WorkflowTests(unittest.TestCase):
         args = self.state["calls"][-1]["args"]
         self.assertEqual(json.loads(args[args.index("--data") + 1]), {"ref": "main", "inputs": {"staging": "true"}})
 
+    def test_a_staging_release_tags_apart_and_reruns_on_staging(self):
+        self.env.update(GITHUB_REF="refs/heads/staging", PREFIX="shop-staging/r",
+                        WORKFLOW_REF="o/shop/.github/workflows/shop.yml@refs/heads/staging")
+        self.assertEqual(self.tag([("c" * 40, "refs/tags/shop/r9")]), "shop-staging/r1")
+        self.state.update(main="ahead", refs=[])
+        self.assertIn("shop.yml re-runs on staging", self.run_step("Tag the revision"))
+        compare, dispatch = [c["args"] for c in self.state["calls"][-2:]]
+        self.assertTrue(compare[-1].endswith(f"/compare/{SHA}...staging"))
+        self.assertEqual(json.loads(dispatch[dispatch.index("--data") + 1]), {"ref": "staging"})
+        self.env["PREFIX"] = "shop/r"
+        self.assertIn("takes a prefix such as shop-staging/r", self.run_step("Tag the revision", 2))
+
     def test_tag_refused_while_main_is_the_commit_is_red(self):
         self.env["WORKFLOW_REF"] = "o/shop/.github/workflows/shop.yml@refs/heads/main"
         for main in ("identical", "diverged"):
@@ -186,8 +198,9 @@ class WorkflowTests(unittest.TestCase):
     def test_tag_refuses_other_branches_and_bad_prefixes(self):
         self.env["PREFIX"] = "r*"
         self.assertIn("prefix takes", self.tag([], expected=2))
-        self.env["GITHUB_REF"] = "refs/heads/feature"
-        self.assertIn("only refs/heads/main", self.tag([], expected=2))
+        for ref in ("refs/heads/feature", "refs/heads/staging-2", "refs/tags/staging"):
+            self.env["GITHUB_REF"] = ref
+            self.assertIn("only refs/heads/main and refs/heads/staging", self.tag([], expected=2))
 
     def build(self, push, no_cache="false", cache_export="", cache_from=""):
         self.env.update(IMAGE="shop", PUSH=push, TAG=SHA, CONTEXT="src", FILE="deploy/Dockerfile", TARGET="",
