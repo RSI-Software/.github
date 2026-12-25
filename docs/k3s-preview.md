@@ -10,7 +10,9 @@
 6. **Link** the copies in **one comment**, updated in place
 
 Address: `https://<host>--pr-<number>-<repository>.rsi.nz`, **sample data** only.
-Route: `https://k3s.rsi.nz/api/previews`, LAN.
+Route: `https://k3s.rsi.nz/api/previews`, LAN, unless `engine` is `staging`.
+
+With `engine: staging` the address is `https://<app>--pr-<number>-staging--staging.rsi.nz`, and HQ's Staging copy runs the preview.
 
 ## Caller
 
@@ -46,8 +48,10 @@ jobs:
 
 - `app` is a **k3s-hq record** the caller owns
 - `host` is the record's **`<host>.rsi.nz`**, default `app`
+- `host` has no effect with `engine: staging`
 - `images` and `manifests` are as in **k3s deploy**
 - **`K3S_DEPLOY_REVISION`** is `pr-<number>` in manifests
+- `engine` is **`live`** (default) or `staging`
 - `reached` names the **changed apps**; empty is all
 - `closed` and `schedule` **remove** previews; keep both
 - **Never require** its checks for a merge
