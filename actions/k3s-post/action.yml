@@ -10,6 +10,9 @@ inputs:
   route:
     description: releases or previews
     required: true
+  engine:
+    description: live, or staging for an App made on HQ's Staging copy
+    default: live
   source:
     description: The record a promotion takes its digests from
     default: ""
@@ -27,14 +30,20 @@ runs:
         ROUTE: ${{ inputs.route }}
         SOURCE: ${{ inputs.source }}
         SHA: ${{ github.sha }}
-        ENGINE: https://k3s.rsi.nz/api
+        ENGINE: ${{ inputs.engine }}
       run: |
         set -euo pipefail
+        # Each engine accepts only a token issued for its own audience, so neither accepts a token meant for the other.
+        case "$ENGINE" in
+          live) api=https://k3s.rsi.nz/api audience=k3s-hq ;;
+          staging) api=http://releases.hq-staging.svc:8792/api audience=hq-staging ;;
+          *) echo "::error::engine is live or staging, not '$ENGINE'"; exit 1 ;;
+        esac
         if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
           echo "::error::no OIDC token: the calling job grants id-token: write"; exit 1
         fi
         token=$(curl -sSf --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=k3s-hq" | jq -er .value)
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er .value)
         echo "::add-mask::$token"
         log="$RUNNER_TEMP/k3s-release.ndjson"
         headers="$RUNNER_TEMP/k3s-release.headers"
@@ -42,7 +51,7 @@ runs:
         set +e
         curl -sS -N --connect-timeout 10 --speed-limit 1 --speed-time 60 -D "$headers" \
           -H @- -H 'Content-Type: application/json' \
-          --data-binary @"$RUNNER_TEMP/k3s-release.json" "$ENGINE/$ROUTE" <<<"Authorization: Bearer $token" \
+          --data-binary @"$RUNNER_TEMP/k3s-release.json" "$api/$ROUTE" <<<"Authorization: Bearer $token" \
           | tee "$log" | awk '/"state":"running"/ { if (n++ % 20) next } { print; fflush() }'
         sent=${PIPESTATUS[0]}
         set -e

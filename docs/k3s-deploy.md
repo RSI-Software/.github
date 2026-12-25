@@ -37,6 +37,7 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 - k3s-hq refuses a branch other than **the one its environment names**
 - A `staging` run needs a prefix with **`-staging/`**, so its tags never match Production's
 - `prefix` sets the **tag namespace**, default `r`
+- `engine: staging` releases an App **made on HQ's Staging copy**; any other App leaves it out
 - Each `images` item takes optional **`cache-export`** and **`cache-from`**, defaulting per [image build](image-build.md)
 - `revision` **output**: the tag, e.g. `r12`
 - **`K3S_DEPLOY_REVISION`** holds the **full tag**

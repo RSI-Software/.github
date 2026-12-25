@@ -78,7 +78,7 @@ if "/manifests/" in args[-1]:
         finish(22)
     print(f"HTTP/1.1 200 OK\\r\\nDocker-Content-Digest: {s['digest']}\\r\\n\\r\\n", end="")
     finish()
-if "audience=k3s-hq" in args[-1]:
+if "&audience=" in args[-1]:
     print(json.dumps({"value": "oidc-token"}))
     finish()
 pathlib.Path(args[args.index("-D") + 1]).write_text(f"HTTP/1.1 100 Continue\\r\\n\\r\\nHTTP/1.1 {s['status']} X\\r\\n")
@@ -104,7 +104,7 @@ class WorkflowTests(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.dir) + ":" + os.environ["PATH"], FIXTURE=str(self.fixture),
                         RUNNER_TEMP=str(self.dir), REGISTRY=REGISTRY, APP="shop", SHA=SHA, K3S_DEPLOY_REVISION="r5",
                         GITHUB_REF="refs/heads/main", GITHUB_STEP_SUMMARY=str(self.dir / "summary"),
-                        RSI_REGISTRY_CONFIG=str(self.dir / "registry"), ENGINE="https://k3s.example/api", ROUTE="releases",
+                        RSI_REGISTRY_CONFIG=str(self.dir / "registry"), ENGINE="live", ROUTE="releases",
                         ACTIONS_ID_TOKEN_REQUEST_URL="https://token.example/?v=1",
                         ACTIONS_ID_TOKEN_REQUEST_TOKEN="request-token", PREFIX="r", GITHUB_TOKEN="gh-token",
                         GITHUB_SERVER_URL="https://github.example", GITHUB_API_URL="https://api.example",
@@ -435,10 +435,31 @@ class WorkflowTests(unittest.TestCase):
                                        "undo": "none"}], expected=0)
         token, post = self.state["calls"]
         self.assertTrue(token["args"][-1].endswith("&audience=k3s-hq"))
-        self.assertEqual(post["args"][-1], "https://k3s.example/api/releases")
+        self.assertEqual(post["args"][-1], "https://k3s.rsi.nz/api/releases")
         self.assertEqual(post["stdin"].strip(), "Authorization: Bearer oidc-token")
         self.assertNotIn("oidc-token", " ".join(post["args"]))
         self.assertIn("Released shop", (self.dir / "summary").read_text())
+
+    def test_a_staging_release_goes_to_the_staging_engine_with_a_token_only_it_accepts(self):
+        self.env["ENGINE"] = "staging"
+        self.release([{"app": "shop", "commit": SHA, "state": "released", "stage": None, "undo": "none"}], expected=0)
+        token, post = self.state["calls"]
+        self.assertTrue(token["args"][-1].endswith("&audience=hq-staging"))
+        self.assertEqual(post["args"][-1], "http://releases.hq-staging.svc:8792/api/releases")
+
+    def test_any_other_engine_is_refused_before_a_token_is_asked_for(self):
+        for engine in ("", "Staging", "live ", "https://k3s.rsi.nz/api"):
+            with self.subTest(engine=engine):
+                self.env["ENGINE"] = engine
+                self.assertIn("engine is live or staging", self.release([], expected=1))
+                self.assertEqual(self.state["calls"], [])
+
+    def test_the_caller_picks_the_engine_and_live_is_the_default(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn("engine: ${{ inputs.engine }}", workflow)
+        for text in (workflow, POST.read_text()):
+            declared = text.split("      engine:\n" if text is workflow else "  engine:\n", 1)[1]
+            self.assertRegex(declared, r"\A(?: +(?:description|required|type): .+\n)+ +default: live\n")
 
     def test_release_without_a_released_result_is_red(self):
         running = {"app": "shop", "commit": SHA, "state": "running"}

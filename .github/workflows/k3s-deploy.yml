@@ -48,6 +48,11 @@ on:
         required: false
         type: string
         default: ""
+      engine:
+        description: live, or staging for an App made on HQ's Staging copy
+        required: false
+        type: string
+        default: live
     outputs:
       revision:
         description: The released commit's revision tag, e.g. r12
@@ -298,3 +303,4 @@ jobs:
           app: ${{ inputs.app }}
           route: releases
           source: ${{ inputs.source }}
+          engine: ${{ inputs.engine }}
