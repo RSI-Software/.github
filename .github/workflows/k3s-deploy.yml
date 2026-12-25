@@ -48,6 +48,11 @@ on:
         required: false
         type: string
         default: ""
+      engine:
+        description: live, or staging for an App made on HQ's Staging copy
+        required: false
+        type: string
+        default: live
     outputs:
       revision:
         description: The released commit's revision tag, e.g. r12
@@ -177,8 +182,13 @@ jobs:
       - &check
         name: Check the inputs
         id: check
+        env:
+          ENGINE: ${{ inputs.engine }}
         run: |
           set -euo pipefail
+          if [[ ! "$ENGINE" =~ ^(live|staging)$ ]]; then
+            echo "engine is live or staging, not '$ENGINE'" >&2; exit 2
+          fi
           jq -e 'type == "array" and length > 0 and all(.[];
               .repository | type == "string" and length > 0 and (test("[@\\s]|:[^/]*$") | not))' <<<"$IMAGES" >/dev/null \
             || { echo "images must be a non-empty array of {repository, dockerfile?, context?, build-args?}; repository carries no tag" >&2; exit 2; }
@@ -298,3 +308,4 @@ jobs:
           app: ${{ inputs.app }}
           route: releases
           source: ${{ inputs.source }}
+          engine: ${{ inputs.engine }}

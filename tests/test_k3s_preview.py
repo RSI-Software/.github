@@ -145,12 +145,15 @@ class PreviewTests(unittest.TestCase):
         return temp, dict(os.environ, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "output"), GITHUB_STEP_SUMMARY=str(temp / "summary"),
                           GITHUB_REF=self.ref, GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=REPO, GITHUB_API_URL=f"{base}/github",
                           GITHUB_TOKEN="gh-token", ACTIONS_ID_TOKEN_REQUEST_URL=f"{base}/token?v=1", ACTIONS_ID_TOKEN_REQUEST_TOKEN="ask",
-                          ENGINE=f"{base}/api", REGISTRY=REGISTRY, SHA=MERGE, NUMBER="12", HEAD="b" * 40,
+                          REGISTRY=REGISTRY, SHA=MERGE, NUMBER="12", HEAD="b" * 40,
                           RUN="https://github.example/run/1", **env)
 
     def step(self, name, job, path=WORKFLOW, expected=0, **env):
         temp, base = job
-        done = subprocess.run(["bash", "-euo", "pipefail", "-c", script(name, path)], env={**base, **env}, cwd=temp,
+        engine = f"http://127.0.0.1:{self.server.server_port}/api"
+        body = script(name, path).replace("https://k3s.rsi.nz/api", engine)
+        base = {**base, "ENGINE": "live" if path == POST else engine}
+        done = subprocess.run(["bash", "-euo", "pipefail", "-c", body], env={**base, **env}, cwd=temp,
                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         if expected is not None:
             self.assertEqual(done.returncode, expected, done.stdout + done.stderr)
@@ -227,6 +230,7 @@ class PreviewTests(unittest.TestCase):
                     self.assertTrue(step["with"]["tag"].startswith("pr-"))
                 if "actions/k3s-post" in step.get("uses", ""):
                     self.assertEqual(step["with"]["route"], "previews")
+                    self.assertNotIn("engine", step["with"])
         self.assertNotIn("api/releases", WORKFLOW.read_text())
         self.assertNotIn("git/refs", WORKFLOW.read_text())
 

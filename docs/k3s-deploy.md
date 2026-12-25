@@ -11,7 +11,7 @@
 
 A **pull request only builds**: no tag, push, or release.
 
-Route: `https://k3s.rsi.nz/api/releases`, LAN.
+Route: `https://k3s.rsi.nz/api/releases`, LAN, unless `engine` is `staging`.
 k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://github.com/RSI-Software/rsi/blob/main/apps/k3s-hq/README.md#releases).
 
 ## Caller
@@ -37,6 +37,7 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 - k3s-hq refuses a branch other than **the one its environment names**
 - A `staging` run needs a prefix with **`-staging/`**, so its tags never match Production's
 - `prefix` sets the **tag namespace**, default `r`
+- `engine` is `live` (default) or `staging`, for an App **made on HQ's Staging copy**; any other value fails the run
 - Each `images` item takes optional **`cache-export`** and **`cache-from`**, defaulting per [image build](image-build.md)
 - `revision` **output**: the tag, e.g. `r12`
 - **`K3S_DEPLOY_REVISION`** holds the **full tag**
