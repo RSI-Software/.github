@@ -230,6 +230,7 @@ class PreviewTests(unittest.TestCase):
                     self.assertTrue(step["with"]["tag"].startswith("pr-"))
                 if "actions/k3s-post" in step.get("uses", ""):
                     self.assertEqual(step["with"]["route"], "previews")
+                    self.assertNotIn("engine", step["with"])
         self.assertNotIn("api/releases", WORKFLOW.read_text())
         self.assertNotIn("git/refs", WORKFLOW.read_text())
 

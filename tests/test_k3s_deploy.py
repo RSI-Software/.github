@@ -1,6 +1,7 @@
 """Execute the workflow's and image build's real Bash, jq and Bun with fixture docker and curl."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -130,6 +131,8 @@ class WorkflowTests(unittest.TestCase):
         for repo in ("shop", "docker.io/library/shop", f"{REGISTRY}/shop"):
             self.assertEqual(self.check([{"repository": repo}])[0]["repository"], "shop")
         self.assertIn("carries no tag", self.check([{"repository": "shop:latest"}], 2))
+        self.env["ENGINE"] = "Staging"
+        self.assertIn("engine is live or staging", self.check([{"repository": "shop"}], 2))
 
     def tag(self, refs, steal=0, expected=0):
         self.state.update(refs=[list(r) for r in refs], steal=steal)
@@ -457,6 +460,8 @@ class WorkflowTests(unittest.TestCase):
     def test_the_caller_picks_the_engine_and_live_is_the_default(self):
         workflow = WORKFLOW.read_text()
         self.assertIn("engine: ${{ inputs.engine }}", workflow)
+        for text in (workflow, POST.read_text()):
+            self.assertEqual(re.findall(r"ENGINE: (.+)", text), ["${{ inputs.engine }}"])
         for text in (workflow, POST.read_text()):
             declared = text.split("      engine:\n" if text is workflow else "  engine:\n", 1)[1]
             self.assertRegex(declared, r"\A(?: +(?:description|required|type): .+\n)+ +default: live\n")
