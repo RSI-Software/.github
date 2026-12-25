@@ -20,6 +20,7 @@ REPO = "RSI-Software/shop"
 MERGE = "a" * 40
 MARKER = "<!-- k3s-preview -->"
 BOT = {"login": "github-actions[bot]"}
+STAGING_API = "http://releases.hq-staging.svc:8792/api"
 
 
 def app(name, *repositories):
@@ -47,6 +48,7 @@ class StandIn(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length)) if length else None
         path, _, query = self.path.partition("?")
         if path == "/token":
+            s["audiences"].append(re.search(r"\baudience=([^&]+)", query)[1])
             return self.answer(200, {"value": base64.urlsafe_b64encode(json.dumps(s["claims"]).encode()).decode()})
         s["calls"].append((self.command, path, body))
         if path.startswith("/github/"):
@@ -54,7 +56,7 @@ class StandIn(BaseHTTPRequestHandler):
         if not self.headers["authorization"]:
             return self.answer(401, {"error": "preview token missing"})
         claims = json.loads(base64.urlsafe_b64decode(self.headers["authorization"].removeprefix("Bearer ")))
-        if path != "/api/previews" or "/k3s-preview.yml@" not in claims["job_workflow_ref"]:
+        if path not in ("/api/previews", "/api/staging/previews") or "/k3s-preview.yml@" not in claims["job_workflow_ref"]:
             return self.answer(403, {"error": "release token is not from the shared k3s-deploy workflow"})
         number = re.fullmatch(r"refs/pull/(\d+)/merge", claims["ref"])
         if not number and claims["ref"] != "refs/heads/main":
@@ -82,7 +84,7 @@ class StandIn(BaseHTTPRequestHandler):
             return self.answer(200, running, {"app": name, "state": "failed", "stage": "checks", "undo": "done", "error": s["broken"][name]})
         previews.setdefault(number, {})[name] = body["objects"]
         return self.answer(200, running, running, {
-            "app": name, "state": "released", "url": f"https://{name}--pr-{number}-shop.rsi.nz"})
+            "app": name, "state": "released", "url": f"https://{name}--pr-{number}-{'staging--staging' if '/staging/' in self.path else 'shop'}.rsi.nz"})
 
     def github(self, path, query, body):
         s = self.server.state
@@ -126,9 +128,10 @@ class PreviewTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.state = self.server.state = {"calls": [], "previews": {}, "limit": 10, "broken": {}, "pulls": {},
+        self.state = self.server.state = {"calls": [], "audiences": [], "previews": {}, "limit": 10, "broken": {}, "pulls": {},
                                           "comments": [], "github_down": False, "claims": {}}
         self.at("refs/pull/12/merge")
+        self.engine_name = "live"
         self.jobs = 0
 
     def at(self, ref):
@@ -145,14 +148,13 @@ class PreviewTests(unittest.TestCase):
         return temp, dict(os.environ, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "output"), GITHUB_STEP_SUMMARY=str(temp / "summary"),
                           GITHUB_REF=self.ref, GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=REPO, GITHUB_API_URL=f"{base}/github",
                           GITHUB_TOKEN="gh-token", ACTIONS_ID_TOKEN_REQUEST_URL=f"{base}/token?v=1", ACTIONS_ID_TOKEN_REQUEST_TOKEN="ask",
-                          REGISTRY=REGISTRY, SHA=MERGE, NUMBER="12", HEAD="b" * 40,
+                          REGISTRY=REGISTRY, SHA=MERGE, NUMBER="12", HEAD="b" * 40, ENGINE=self.engine_name,
                           RUN="https://github.example/run/1", **env)
 
     def step(self, name, job, path=WORKFLOW, expected=0, **env):
         temp, base = job
         engine = f"http://127.0.0.1:{self.server.server_port}/api"
-        body = script(name, path).replace("https://k3s.rsi.nz/api", engine)
-        base = {**base, "ENGINE": "live" if path == POST else engine}
+        body = script(name, path).replace("https://k3s.rsi.nz/api", engine).replace(STAGING_API, f"{engine}/staging")
         done = subprocess.run(["bash", "-euo", "pipefail", "-c", body], env={**base, **env}, cwd=temp,
                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         if expected is not None:
@@ -230,7 +232,7 @@ class PreviewTests(unittest.TestCase):
                     self.assertTrue(step["with"]["tag"].startswith("pr-"))
                 if "actions/k3s-post" in step.get("uses", ""):
                     self.assertEqual(step["with"]["route"], "previews")
-                    self.assertNotIn("engine", step["with"])
+                    self.assertEqual(step["with"]["engine"], "${{ inputs.engine }}")
         self.assertNotIn("api/releases", WORKFLOW.read_text())
         self.assertNotIn("git/refs", WORKFLOW.read_text())
 
@@ -352,6 +354,31 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(sent["objects"][0]["spec"]["image"], f"{REGISTRY}/previews/shop@sha256:{0:064x}")
         self.assertIn("| shop | https://shop--pr-12-shop.rsi.nz |", body)
         self.assertNotIn("blog", body)
+
+    def test_live_is_the_default_engine(self):
+        self.assertEqual(DOC["on"]["workflow_call"]["inputs"]["engine"]["default"], "live")
+        for job, name in (("plan", "Pick the changed apps"), ("comment", "Write the comment"), ("remove", "Remove the previews")):
+            (step,) = [s for s in DOC["jobs"][job]["steps"] if s.get("name") == name]
+            self.assertEqual(step["env"]["ENGINE"], "${{ inputs.engine }}")
+        self.preview([app("shop", "shop")])
+        self.remove()
+        self.assertEqual(self.state["audiences"], ["k3s-hq", "k3s-hq"])
+        self.assertEqual({path for _, path, _ in self.state["calls"] if "previews" in path}, {"/api/previews"})
+
+    def test_the_staging_engine_makes_links_and_removes_its_own_previews(self):
+        self.engine_name = "staging"
+        self.assertIn("| shop | https://shop--pr-12-staging--staging.rsi.nz |", self.preview([app("shop", "shop")]))
+        self.remove()
+        self.assertEqual(self.state["previews"], {})
+        self.assertEqual(self.state["audiences"], ["hq-staging", "hq-staging"])
+        self.assertEqual({path for _, path, _ in self.state["calls"] if "previews" in path}, {"/api/staging/previews"})
+
+    def test_any_other_engine_is_refused_before_a_token_is_asked_for(self):
+        for self.engine_name in ("", "Staging", "live ", "https://k3s.rsi.nz/api"):
+            job = self.job(APPS=json.dumps([app("shop", "shop")]), REACHED="")
+            self.assertIn("engine is live or staging", self.step("Pick the changed apps", job, expected=2).stdout)
+            self.assertIn("engine is live or staging", self.remove(expected=1))
+        self.assertEqual(self.state["audiences"], [])
 
     def test_one_comment_updated_in_place(self):
         self.state["comments"] = [{"id": n, "user": BOT if n == 4 else {"login": "sam"}, "body": MARKER if n == 3 else None} for n in range(120)]
