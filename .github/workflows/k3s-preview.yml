@@ -13,7 +13,7 @@ on:
         description: >-
           JSON array of the apps with previews, e.g.
           [{"app": "shop", "images": [{"repository": "shop", "dockerfile": "deploy/Dockerfile", "context": ".", "build-args": "COMMIT=..."}], "manifests": "cp deploy/k3s/*.yaml \"$K3S_DEPLOY_OUT\""}].
-          images and manifests are as in k3s-deploy.yml; host names the record's <host>.rsi.nz when it is not app.
+          images and manifests are as in k3s-deploy.yml; host names the record's <host>.rsi.nz when it is not app; the staging engine ignores it.
         required: true
         type: string
       reached:
@@ -256,8 +256,8 @@ jobs:
             # The author's code can write any result: skip what does not parse, link only the app's own address, and show
             # an error as inert text.
             find -L "$RUNNER_TEMP/k3s-preview-result" -type f -name '*.json' -exec cat {} + \
-              | jq -Rnr --argjson apps "$APPS" --arg at "$at" '
-                [inputs | fromjson? | objects] as $results | $apps[] | .app as $app | "https://\(.host // $app)\($at)" as $url
+              | jq -Rnr --argjson apps "$APPS" --arg at "$at" --arg engine "$ENGINE" '
+                [inputs | fromjson? | objects] as $results | $apps[] | .app as $app | "https://\(if $engine == "staging" then $app else .host // $app end)\($at)" as $url
                 | ($results | map(select(.app == $app)) | last // {error: "its job stopped early"}) as $end
                 | (if $end.url then "k3s-hq gave another address; check host" else "no reason given" end) as $why
                 | "| \($app) | " + if $end.url == $url then $url

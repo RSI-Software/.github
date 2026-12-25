@@ -367,10 +367,14 @@ class PreviewTests(unittest.TestCase):
 
     def test_the_staging_engine_makes_links_and_removes_its_own_previews(self):
         self.engine_name = "staging"
-        self.assertIn("| shop | https://shop--pr-12-staging--staging.rsi.nz |", self.preview([app("shop", "shop")]))
+        self.assertIn("| shop | https://shop--pr-12-staging--staging.rsi.nz |", self.preview([{**app("shop", "shop"), "host": "store"}]))
         self.remove()
         self.assertEqual(self.state["previews"], {})
-        self.assertEqual(self.state["audiences"], ["hq-staging", "hq-staging"])
+        self.at("refs/heads/main")
+        self.state.update(previews={11: {}}, pulls={11: "closed"})
+        self.remove("schedule")
+        self.assertEqual(self.state["previews"], {})
+        self.assertEqual(self.state["audiences"], ["hq-staging"] * 3)
         self.assertEqual({path for _, path, _ in self.state["calls"] if "previews" in path}, {"/api/staging/previews"})
 
     def test_any_other_engine_is_refused_before_a_token_is_asked_for(self):
