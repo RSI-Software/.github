@@ -81,6 +81,20 @@ A `source` input releases what **another record tested**, with **no build**.
 - A **taken number** rereads the tags and **retries**
 - A **rolled-back number** is **never reused**
 
+## Lost connection
+
+The release runs in the cluster, so it **outlives a dropped reply**.
+The release job tries again up to **9 times**, 7 minutes of waits in all, each with a **fresh token**.
+
+- A call that **never connected** is the same `POST`
+- Any later drop sends a `PUT`, which **only attaches**
+- A `released` or `failed` result is **final**
+- Any `4xx` is **final**
+
+The job **never sends a second `POST`** once one may have arrived: k3s-hq would start a failed release again, or replace a rollback or a newer release.
+An engine without `PUT` answers `405`, and the job **fails with "rerun to attach"**.
+Before a rerun, check in HQ that the release **did not fail** and **nothing replaced it**.
+
 ## Overtaken commits
 
 `GITHUB_TOKEN` cannot tag a commit whose workflow files its branch has since changed: the tag call gets a 403.

@@ -71,6 +71,8 @@ The **caller decides** the rest, such as skipping pull requests into some branch
 
 - The comment **says why**, in k3s-hq's own words
 - A failed preview **stays green**
+- A call that **never connected** is tried again
+- A **dropped reply** is not: k3s-hq would start over
 - At most **ten** run; the next is **refused**
 
 ## Removal

@@ -1,4 +1,5 @@
 """Execute the workflow's and image build's real Bash, jq and Bun with fixture docker and curl."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
@@ -6,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import textwrap
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -474,17 +476,142 @@ class WorkflowTests(unittest.TestCase):
             ([{"error": "token repository does not own this app"}], 403, 0, "refused (HTTP 403)"),
             ([{"error": "objects refused", "problems": ["Deployment/web: image x is no digest shop-staging passed"]}],
              400, 0, "no digest shop-staging passed"),
-            ([running, {"error": "release status unavailable"}], 200, 0, "lost the release status"),
-            ([running], 200, 0, "ended without a result;"),
-            ([running], 200, 28, "curl exit 28"),
         ]
         for reply, status, code, why in cases:
             with self.subTest(why=why):
+                self.state["calls"] = []
                 self.assertIn(why, self.release(reply, status, code))
+                self.assertEqual(len(self.state["calls"]), 2)
 
     def test_release_needs_an_oidc_grant(self):
         del self.env["ACTIONS_ID_TOKEN_REQUEST_URL"]
         self.assertIn("id-token: write", self.release([]))
+
+
+RUNNING = {"app": "shop", "commit": SHA, "state": "running"}
+RELEASED = {"app": "shop", "commit": SHA, "state": "released", "stage": None, "undo": "none"}
+FAILED = {"app": "shop", "commit": SHA, "state": "failed", "stage": "rollout", "undo": "done", "error": "not ready"}
+DROP = "drop"
+
+
+class LostConnectionTests(unittest.TestCase):
+    """The real curl against a local k3s-hq. Each reply is (status, lines); DROP cuts the connection there."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="k3s-lost-")
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.calls, self.tokens, self.replies = [], [], []
+        test = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                test.tokens.append(f"oidc-{len(test.tokens) + 1}")
+                self.answer(200, [{"value": test.tokens[-1]}])
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.calls.append((self.command, self.path, self.headers["Authorization"], body))
+                self.answer(*(test.replies.pop(0) if len(test.replies) > 1 else test.replies[0]))
+
+            do_PUT = do_POST
+
+            def answer(self, status, lines):
+                self.send_response(status)
+                # Longer than any reply, so a cut one is curl exit 18 and never a clean end.
+                self.send_header("Content-Length", str(10**6) if DROP in lines else str(len(self.text(lines))))
+                self.end_headers()
+                self.wfile.write(self.text(lines))
+                self.close_connection = True
+
+            @staticmethod
+            def text(lines):
+                return "".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines if line != DROP).encode()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_address[1]
+        # sleep records its wait and ends an outage after $OUTAGE of them; port 1 refuses.
+        (self.dir / "sleep").write_text(
+            '#!/bin/bash\necho "$1" >> "$RUNNER_TEMP/waits"\n'
+            'if (( $(wc -l < "$RUNNER_TEMP/waits") >= OUTAGE )); then cp "$RUNNER_TEMP/up" "$RUNNER_TEMP/.curlrc"; fi\n')
+        (self.dir / "sleep").chmod(0o755)
+        (self.dir / "k3s-release.json").write_text('{"app": "shop", "objects": []}')
+
+    def post(self, replies, expected, route="releases", outage=0):
+        self.replies = replies
+        hq = "connect-to = releases.hq-staging.svc:8792:127.0.0.1:{}\n"
+        (self.dir / "up").write_text(hq.format(self.port))
+        (self.dir / ".curlrc").write_text(hq.format(1 if outage else self.port))
+        env = dict(os.environ, PATH=f"{self.dir}:{os.environ['PATH']}", CURL_HOME=str(self.dir), OUTAGE=str(outage),
+                   RUNNER_TEMP=str(self.dir), APP="shop", ROUTE=route, SOURCE="", SHA=SHA, ENGINE="staging",
+                   GITHUB_STEP_SUMMARY=str(self.dir / "summary"), ACTIONS_ID_TOKEN_REQUEST_TOKEN="request-token",
+                   ACTIONS_ID_TOKEN_REQUEST_URL=f"http://127.0.0.1:{self.port}/?v=1")
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script("Post to k3s-hq", POST)], env=env,
+                                capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, expected, out)
+        return out
+
+    def methods(self):
+        return [method for method, *_ in self.calls]
+
+    def waits(self):
+        return [int(wait) for wait in (self.dir / "waits").read_text().split()]
+
+    def test_a_dropped_release_reattaches_with_a_fresh_masked_token(self):
+        out = self.post([(200, [RUNNING, DROP]), (502, []), (200, [RUNNING, {"error": "release status unavailable"}]),
+                         (200, [RUNNING, RELEASED])], 0)
+        self.assertEqual(self.methods(), ["POST", "PUT", "PUT", "PUT"])
+        self.assertEqual({path for _, path, *_ in self.calls}, {"/api/releases"})
+        self.assertEqual([auth for *_, auth, _ in self.calls], [f"Bearer {token}" for token in self.tokens])
+        self.assertEqual(len(set(self.tokens)), 4)
+        self.assertEqual([body for *_, body in self.calls], [{"app": "shop", "objects": []}] * 4)
+        for token in self.tokens:
+            self.assertEqual(out.count(token), 1)
+            self.assertIn(f"::add-mask::{token}\n", out)
+        self.assertIn("Released shop", (self.dir / "summary").read_text())
+
+    def test_a_release_that_failed_while_the_connection_was_lost_is_red_and_never_posted_again(self):
+        self.assertIn("failed at rollout, undo done: not ready", self.post([(200, [RUNNING, DROP]), (200, [FAILED])], 1))
+        self.assertEqual(self.methods(), ["POST", "PUT"])
+
+    def test_a_failed_result_is_final_even_when_the_connection_then_drops(self):
+        self.assertIn("failed at rollout", self.post([(200, [FAILED, DROP])], 1))
+        self.assertEqual(self.methods(), ["POST"])
+
+    def test_an_engine_that_will_not_reattach_leaves_the_lost_connection_as_the_reason(self):
+        for status in (404, 405, 409):
+            with self.subTest(status=status):
+                self.calls.clear()
+                out = self.post([(200, [RUNNING, DROP]), (status, [{"error": "POST a release"}])], 1)
+                self.assertIn("::error::shop release: the reply ended without a result (curl exit 18); rerun to attach", out)
+                self.assertEqual(self.methods(), ["POST", "PUT"])
+
+    def test_a_call_that_never_connected_is_posted_once_k3s_hq_is_back(self):
+        for route in ("releases", "previews"):
+            with self.subTest(route=route):
+                self.calls.clear()
+                (self.dir / "waits").unlink(missing_ok=True)
+                self.post([(200, [RELEASED])], 0, route, outage=8)
+                self.assertEqual(self.methods(), ["POST"])
+                self.assertGreaterEqual(sum(self.waits()), 300)
+
+    def test_a_connection_that_never_holds_is_red_after_a_bounded_wait(self):
+        self.assertIn("rerun to attach", self.post([(200, [RUNNING, DROP])], 1))
+        self.assertEqual(self.methods(), ["POST"] + ["PUT"] * 9)
+        self.assertEqual(sum(self.waits()), 420)
+
+    # Every preview call makes the preview again, so a lost one has nothing to attach to.
+    def test_a_dropped_preview_is_not_made_again(self):
+        self.assertIn("shop preview: the reply ended without a result", self.post([(200, [RUNNING, DROP])], 1, "previews"))
+        self.assertEqual(self.methods(), ["POST"])
+        self.assertEqual(json.loads((self.dir / "k3s-release.ndjson").read_text()), RUNNING)
 
 
 if __name__ == "__main__":
