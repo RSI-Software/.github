@@ -53,6 +53,11 @@ on:
         required: false
         type: string
         default: live
+      runner:
+        description: Runner lane for every job; a repository outside RSI-Software names its own lane, because ci takes no jobs from it
+        required: false
+        type: string
+        default: ci
     outputs:
       revision:
         description: The released commit's revision tag, e.g. r12
@@ -67,7 +72,7 @@ jobs:
   # Its own job, one step and no checkout: the only place contents: write and actions: write reach.
   tag:
     if: github.event_name != 'pull_request'
-    runs-on: ci
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
     permissions:
       contents: write
@@ -164,7 +169,7 @@ jobs:
       !cancelled() && inputs.source == '' &&
       (github.event_name == 'pull_request' || needs.tag.outputs.revision != '')
     # A plain ARC pod: buildkitd and zot are reachable from inside the cluster.
-    runs-on: ci
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     # Leg N of a newer commit waits for leg N of the older, so releases queue in commit order.
     concurrency:
@@ -242,7 +247,7 @@ jobs:
       !cancelled() && needs.tag.outputs.revision != '' &&
       (needs.build.result == 'success' || inputs.source != '')
     # A plain ARC pod: zot and the LAN k3s.rsi.nz are reachable from inside the cluster.
-    runs-on: ci
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     # One release at a time per app; k3s-hq refuses another commit's while one runs.
     concurrency:
