@@ -501,7 +501,7 @@ class LostConnectionTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="k3s-lost-")
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
-        self.calls, self.tokens, self.replies = [], [], []
+        self.calls, self.tokens, self.replies, self.grants = [], [], [], 99
         test = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -510,7 +510,7 @@ class LostConnectionTests(unittest.TestCase):
 
             def do_GET(self):
                 test.tokens.append(f"oidc-{len(test.tokens) + 1}")
-                self.answer(200, [{"value": test.tokens[-1]}])
+                self.answer(403 if len(test.tokens) > test.grants else 200, [{"value": test.tokens[-1]}])
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -593,23 +593,25 @@ class LostConnectionTests(unittest.TestCase):
                 self.assertIn("::error::shop release: the reply ended without a result (curl exit 18); rerun to attach", out)
                 self.assertEqual(self.methods(), ["POST", "PUT"])
 
-    def test_a_call_that_never_connected_is_posted_once_k3s_hq_is_back(self):
-        for route in ("releases", "previews"):
-            with self.subTest(route=route):
-                self.calls.clear()
-                (self.dir / "waits").unlink(missing_ok=True)
-                self.post([(200, [RELEASED])], 0, route, outage=8)
-                self.assertEqual(self.methods(), ["POST"])
-                self.assertGreaterEqual(sum(self.waits()), 300)
+    # An admin may have rolled back during the outage, so even a release that never started is not posted late.
+    def test_a_release_that_never_connected_is_not_posted_after_the_outage(self):
+        self.assertIn("rerun to attach", self.post([(404, [{"error": "no such release"}])], 1, outage=8))
+        self.assertEqual(self.methods(), ["PUT"])
+        self.assertGreaterEqual(sum(self.waits()), 300)
+
+    def test_a_refused_token_ends_the_tries(self):
+        self.grants = 1
+        self.assertIn("rerun to attach", self.post([(200, [RUNNING, DROP])], 1))
+        self.assertEqual((self.methods(), len(self.tokens)), (["POST"], 2))
 
     def test_a_connection_that_never_holds_is_red_after_a_bounded_wait(self):
         self.assertIn("rerun to attach", self.post([(200, [RUNNING, DROP])], 1))
         self.assertEqual(self.methods(), ["POST"] + ["PUT"] * 9)
         self.assertEqual(sum(self.waits()), 420)
 
-    # Every preview call makes the preview again, so a lost one has nothing to attach to.
-    def test_a_dropped_preview_is_not_made_again(self):
-        self.assertIn("shop preview: the reply ended without a result", self.post([(200, [RUNNING, DROP])], 1, "previews"))
+    # Every preview call makes the preview again, so one that connected and dropped has nothing to attach to.
+    def test_a_preview_waits_for_a_connection_and_is_then_made_once(self):
+        self.assertIn("curl exit 18", self.post([(200, [RUNNING, DROP])], 1, "previews", outage=8))
         self.assertEqual(self.methods(), ["POST"])
         self.assertEqual(json.loads((self.dir / "k3s-release.ndjson").read_text()), RUNNING)
 
