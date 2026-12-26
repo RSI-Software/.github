@@ -38,6 +38,8 @@ k3s-hq then pins, migrates, rolls out, checks and undoes: [Releases](https://git
 - A `staging` run needs a prefix with **`-staging/`**, so its tags never match Production's
 - `prefix` sets the **tag namespace**, default `r`
 - `engine` is `live` (default) or `staging`, for an App **made on HQ's Staging copy**; any other value fails the run
+- `runner` is the [runner lane](https://github.com/RSI-Software/rsi/blob/main/infra/docs/ci-runners.md), default `ci`; a repository **outside RSI-Software** names its own
+- That lane needs a **zot login** and must reach zot, BuildKit and k3s-hq
 - Each `images` item takes optional **`cache-export`** and **`cache-from`**, defaulting per [image build](image-build.md)
 - `revision` **output**: the tag, e.g. `r12`
 - **`K3S_DEPLOY_REVISION`** holds the **full tag**
