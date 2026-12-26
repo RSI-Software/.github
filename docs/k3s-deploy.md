@@ -92,7 +92,7 @@ The release job tries again up to **9 times**, 7 minutes of waits in all, each w
 
 The job **never sends a second `POST`**: k3s-hq would start a failed release again, or replace a rollback or a newer release.
 Reattaching **needs an engine that accepts `PUT`**.
-Any other answers `405`, and the job **fails with the reason the first call was lost**.
+Any other answers `405`, and the job **fails with the error from the try before the `405`**.
 Before a rerun, check in HQ that the release **did not fail** and **nothing replaced it**.
 
 ## Overtaken commits
